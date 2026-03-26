@@ -1,0 +1,67 @@
+plugins {
+    id 'java-library'
+    id 'maven-publish'
+}
+
+group = 'com.omnione.did'
+version = '3.0.0'
+
+java {
+    sourceCompatibility = JavaVersion.VERSION_21
+    targetCompatibility = JavaVersion.VERSION_21
+    withSourcesJar()
+}
+
+repositories {
+    mavenCentral()
+    maven { url 'https://jitpack.io' }
+}
+
+dependencies {
+    // JSON
+    implementation 'com.fasterxml.jackson.core:jackson-core:2.15.2'
+    implementation 'com.fasterxml.jackson.core:jackson-databind:2.15.2'
+
+    // CBOR
+    implementation 'com.upokecenter:cbor:4.5.2'
+
+    // COSE
+    implementation 'com.github.cose-wg:COSE-JAVA:1.1.0'
+
+    // Crypto
+    api 'org.bouncycastle:bcprov-jdk18on:1.77'
+
+    // Lombok
+    compileOnly 'org.projectlombok:lombok:1.18.30'
+    annotationProcessor 'org.projectlombok:lombok:1.18.30'
+
+    // Test
+    testImplementation 'org.bouncycastle:bcpkix-jdk18on:1.77'
+    testImplementation 'org.junit.jupiter:junit-jupiter:5.10.2'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+}
+
+publishing {
+    publications {
+        maven(MavenPublication) {
+            from components.java
+            groupId = project.group
+            artifactId = 'did-mso-mdoc-sdk-server'
+            version = project.version
+        }
+    }
+}
+
+jar {
+    archiveBaseName = 'did-mso-mdoc-sdk-server'
+    enabled = true
+    archiveClassifier = ''
+}
+
+tasks.withType(Javadoc).configureEach {
+    enabled = false
+}
+
+test {
+    useJUnitPlatform()
+}
