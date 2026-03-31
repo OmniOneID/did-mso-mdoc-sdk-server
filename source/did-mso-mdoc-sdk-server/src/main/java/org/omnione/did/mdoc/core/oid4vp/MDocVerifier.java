@@ -221,7 +221,7 @@ public class MDocVerifier {
             + ": No issuerAuth (COSE_Sign1) found");
       }
 
-      List<byte[]> x5chain = MDocParser.extractX5Chain(issuerAuth);
+      List<byte[]> x5chain = MDocParser.extractX5ChainFromCose(issuerAuth);
       if (x5chain == null || x5chain.isEmpty()) {
         throw new MdocException(MdocErrorCode.ERR_CODE_OID4VP_NO_X5CHAIN.getMsg());
       }

@@ -119,7 +119,7 @@ public final class MDocParser {
    * @return the IssuerAuth CBOR array (COSE_Sign1 structure)
    * @throws MdocException if issuerSigned or issuerAuth is not found
    */
-  public static CBORObject extractIssuerAuth(String mdocBase64) throws MdocException {
+  static CBORObject extractIssuerAuth(String mdocBase64) throws MdocException {
     CBORObject document = extractFirstDocument(mdocBase64);
 
     CBORObject issuerSigned = document.get(MdocConstants.Document.ISSUER_SIGNED);
@@ -144,7 +144,7 @@ public final class MDocParser {
    * @param coseSign1 COSE_Sign1 CBOR array
    * @return list of DER-encoded certificate bytes, or null if not found
    */
-  public static List<byte[]> extractX5Chain(CBORObject coseSign1) {
+  static List<byte[]> extractX5ChainFromCose(CBORObject coseSign1) {
     if (coseSign1 == null || coseSign1.size() < 4) {
       return null;
     }
@@ -182,7 +182,7 @@ public final class MDocParser {
    * @return the MSO CBOR map
    * @throws MdocException if the payload is null or cannot be parsed
    */
-  public static CBORObject extractMSO(CBORObject issuerAuth) throws MdocException {
+  static CBORObject extractMSO(CBORObject issuerAuth) throws MdocException {
     CBORObject payloadObj = issuerAuth.get(2);
     if (payloadObj == null || payloadObj.isNull()) {
       throw new MdocException(MdocErrorCode.ERR_CODE_OID4VP_INVALID_CREDENTIAL.getMsg()
@@ -204,7 +204,7 @@ public final class MDocParser {
    * @param mso the Mobile Security Object CBOR map
    * @return the deviceKey COSE_Key CBOR map, or null if not present
    */
-  public static CBORObject extractDeviceKey(CBORObject mso) {
+  static CBORObject extractDeviceKey(CBORObject mso) {
     CBORObject deviceKeyInfo = mso.get(MdocConstants.Mso.DEVICE_KEY_INFO);
     if (deviceKeyInfo == null) {
       return null;
@@ -223,7 +223,7 @@ public final class MDocParser {
    * @param cbor the CBOR object to convert
    * @return the Java equivalent, or null if the input is null
    */
-  public static Object cborToJavaObject(CBORObject cbor) {
+  static Object cborToJavaObject(CBORObject cbor) {
     if (cbor == null || cbor.isNull()) {
       return null;
     }
@@ -252,6 +252,57 @@ public final class MDocParser {
       }
       default -> cbor.toString();
     };
+  }
+
+  /**
+   * Checks whether the given bytes represent a valid CBOR DeviceResponse.
+   *
+   * @param decoded raw bytes to check
+   * @return true if the bytes can be decoded as a CBOR map containing a "documents" array
+   */
+  public static boolean isDeviceResponse(byte[] decoded) {
+    try {
+      CBORObject cbor = CBORObject.DecodeFromBytes(decoded);
+      if (cbor.isTagged() && cbor.getMostInnerTag().ToInt32Checked() == 24) {
+        cbor = CBORObject.DecodeFromBytes(cbor.GetByteString());
+      }
+      if (cbor.getType() != CBORType.Map) {
+        return false;
+      }
+      CBORObject documents = cbor.get(MdocConstants.DeviceResponse.DOCUMENTS);
+      return documents != null && documents.getType() == CBORType.Array && documents.size() > 0;
+    } catch (Exception e) {
+      return false;
+    }
+  }
+
+  /**
+   * Extracts the X.509 certificate chain from a Base64-encoded DeviceResponse.
+   *
+   * @param mdocBase64 Base64URL or Base64 encoded mDoc data
+   * @return list of DER-encoded certificate bytes
+   * @throws MdocException if parsing fails or no x5chain is found
+   */
+  public static List<byte[]> extractX5Chain(String mdocBase64) throws MdocException {
+    CBORObject issuerAuth = extractIssuerAuth(mdocBase64);
+    return extractX5ChainFromCose(issuerAuth);
+  }
+
+  /**
+   * Extracts the device public key as raw CBOR bytes from a Base64-encoded DeviceResponse.
+   *
+   * @param mdocBase64 Base64URL or Base64 encoded mDoc data
+   * @return CBOR-encoded COSE_Key bytes, or null if no device key is present
+   * @throws MdocException if parsing fails
+   */
+  public static byte[] extractDeviceKeyBytes(String mdocBase64) throws MdocException {
+    CBORObject issuerAuth = extractIssuerAuth(mdocBase64);
+    CBORObject mso = extractMSO(issuerAuth);
+    CBORObject deviceKey = extractDeviceKey(mso);
+    if (deviceKey == null) {
+      return null;
+    }
+    return deviceKey.EncodeToBytes();
   }
 
   private static List<byte[]> parseX5Chain(CBORObject x5chainObj) {
