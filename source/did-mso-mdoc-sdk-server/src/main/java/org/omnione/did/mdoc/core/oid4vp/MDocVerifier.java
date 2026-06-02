@@ -600,6 +600,72 @@ public class MDocVerifier {
     }
   }
 
+  /**
+   * Verifies a DID-native (kid-based) mso_mdoc against a caller-supplied issuer public key.
+   * Performs IssuerAuth COSE_Sign1 signature + IssuerSignedItem digest verification.
+   * DeviceAuth (holder binding) is validated separately, so it is not performed here —
+   * matching the issuer-side guarantees of {@link #verifyWithX5c(String, java.util.List)}.
+   *
+   * @param mdocBase64            Base64URL-encoded mDoc DeviceResponse (no x5chain required)
+   * @param issuerPublicKeyBase64 issuer EC P-256 point, base64 (std or url), compressed or uncompressed
+   * @return verified claims set
+   * @throws MdocException if signature or digest verification fails
+   */
+  public MDocClaimsSet verifyWithIssuerPublicKey(String mdocBase64, String issuerPublicKeyBase64)
+      throws MdocException {
+    if (mdocBase64 == null || mdocBase64.trim().isEmpty()) {
+      throw new MdocException(MdocErrorCode.ERR_CODE_GENERAL_NULL_PARAMETER.getMsg() + ": mdocBase64");
+    }
+    if (issuerPublicKeyBase64 == null || issuerPublicKeyBase64.trim().isEmpty()) {
+      throw new MdocException(MdocErrorCode.ERR_CODE_GENERAL_NULL_PARAMETER.getMsg()
+          + ": issuerPublicKey");
+    }
+
+    CBORObject document = MDocParser.extractFirstDocument(mdocBase64);
+    CBORObject issuerSigned = document.get(MdocConstants.Document.ISSUER_SIGNED);
+    if (issuerSigned == null) {
+      throw new MdocException(MdocErrorCode.ERR_CODE_OID4VP_INVALID_CREDENTIAL.getMsg()
+          + ": No issuerSigned found");
+    }
+    CBORObject issuerAuth = issuerSigned.get(MdocConstants.IssuerSigned.ISSUER_AUTH);
+    if (issuerAuth == null || issuerAuth.getType() != CBORType.Array) {
+      throw new MdocException(MdocErrorCode.ERR_CODE_OID4VP_INVALID_CREDENTIAL.getMsg()
+          + ": No issuerAuth (COSE_Sign1) found");
+    }
+
+    PublicKey issuerKey = decodeEcPoint(issuerPublicKeyBase64);
+
+    verifyCoseSign1Signature(issuerAuth, issuerKey);      // IssuerAuth signature (existing private)
+    verifyIssuerSignedItemDigests(document, issuerAuth);  // claim <-> MSO digest binding (existing private)
+
+    return buildClaimsSet(document);                      // existing private
+  }
+
+  /** Decodes an EC P-256 point (compressed/uncompressed, base64 std or url) into a PublicKey. */
+  private PublicKey decodeEcPoint(String base64Point) throws MdocException {
+    try {
+      byte[] pt;
+      try {
+        pt = java.util.Base64.getDecoder().decode(base64Point.trim());
+      } catch (IllegalArgumentException e) {
+        String t = base64Point.trim();
+        int pad = (4 - (t.length() % 4)) % 4;
+        pt = java.util.Base64.getUrlDecoder().decode(t + "=".repeat(pad));
+      }
+      org.bouncycastle.jce.spec.ECNamedCurveParameterSpec bc =
+          org.bouncycastle.jce.ECNamedCurveTable.getParameterSpec("secp256r1");
+      org.bouncycastle.math.ec.ECPoint q = bc.getCurve().decodePoint(pt).normalize();
+      java.security.spec.ECParameterSpec ecSpec = getECParameterSpec("secp256r1");
+      java.security.spec.ECPoint jcePoint = new java.security.spec.ECPoint(
+          q.getAffineXCoord().toBigInteger(), q.getAffineYCoord().toBigInteger());
+      return KeyFactory.getInstance("EC", "BC")
+          .generatePublic(new ECPublicKeySpec(jcePoint, ecSpec));
+    } catch (Exception e) {
+      throw new MdocException(MdocErrorCode.ERR_CODE_OID4VP_UNSUPPORTED_KEY.getMsg()
+          + ": Failed to decode issuer EC point: " + e.getMessage(), e);
+    }
+  }
+
   private java.security.spec.ECParameterSpec getECParameterSpec(String curveName) {
     org.bouncycastle.jce.spec.ECNamedCurveParameterSpec bcSpec =
         org.bouncycastle.jce.ECNamedCurveTable.getParameterSpec(curveName);
