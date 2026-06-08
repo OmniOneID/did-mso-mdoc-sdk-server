@@ -255,6 +255,32 @@ public class MDocVerifier {
     }
   }
 
+  /**
+   * Verifies ONLY the DeviceAuth (holder binding) half of an mso_mdoc, with no x5chain requirement.
+   *
+   * <p>DeviceAuth uses the deviceKey carried in the MSO (a pure COSE_Key public key), never X.509.
+   * For DID-native (kid-based) mso_mdoc the IssuerAuth is verified separately via
+   * {@link #verifyWithIssuerPublicKey(String, String)}, so the x5chain-coupled
+   * {@link #verify(String, String, String, String)} (which throws when no x5chain is present)
+   * cannot be used for the binding check. This method runs the DeviceAuth verification in isolation.
+   *
+   * @param mdocBase64  Base64URL-encoded mDoc DeviceResponse
+   * @param clientId    OID4VP client_id (SessionTranscript)
+   * @param nonce       OID4VP nonce (SessionTranscript)
+   * @param responseUri OID4VP response_uri (SessionTranscript)
+   * @throws MdocException if DeviceAuth verification fails
+   */
+  public void verifyDeviceAuthOnly(String mdocBase64, String clientId, String nonce,
+      String responseUri) throws MdocException {
+    if (mdocBase64 == null || mdocBase64.trim().isEmpty()) {
+      throw new MdocException(MdocErrorCode.ERR_CODE_GENERAL_NULL_PARAMETER.getMsg()
+          + ": mdocBase64");
+    }
+    this.requireDeviceAuth = true;
+    CBORObject document = MDocParser.extractFirstDocument(mdocBase64);
+    verifyDeviceAuth(mdocBase64, document, clientId, nonce, responseUri);
+  }
+
   private void verifyCoseSign1Signature(CBORObject coseSign1, PublicKey publicKey) throws MdocException {
     try {
     byte[] protectedHeaderBytes = coseSign1.get(0).GetByteString();
