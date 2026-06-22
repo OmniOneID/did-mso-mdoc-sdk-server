@@ -137,6 +137,15 @@ final class CoseIssuerAuthSigners {
         CBORObject.FromObject(issuerKid.getBytes(StandardCharsets.UTF_8)));
   }
 
+
+  private static HeaderValue kidHeader(String issuerKid, String publicKey) {
+    OID4VCIssuer.validateNotEmpty(issuerKid, "Issuer KID");
+    CBORObject kidObject = CBORObject.FromObject(issuerKid.getBytes(StandardCharsets.UTF_8));
+    kidObject.Add(publicKey);
+    return new HeaderValue(COSE_HEADER_KID,
+            kidObject);
+  }
+
   private record HeaderValue(int headerKey, CBORObject value) {
   }
 
