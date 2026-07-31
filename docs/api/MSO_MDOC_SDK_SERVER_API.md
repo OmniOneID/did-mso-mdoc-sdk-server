@@ -47,6 +47,7 @@ puppeteer:
   - [1.11. DID signature refinement](#111-did-signature-refinement)
   - [1.12. Low-level generateMdoc overloads](#112-low-level-generatemdoc-overloads)
   - [1.13. Holder X.509 issuance status](#113-holder-x509-issuance-status)
+  - [1.14. Signed MSO extensions](#114-signed-mso-extensions)
 - [2. OID4VP API List](#2-oid4vp-api-list)
   - [2.1. createVPToken (auto-resolve docType)](#21-createvptoken-auto-resolve-doctype)
   - [2.2. createVPToken (auto-resolve docType, selective disclosure)](#22-createvptoken-auto-resolve-doctype-selective-disclosure)
@@ -478,6 +479,31 @@ The following public overload is reserved but currently throws `MdocException`; 
 public String issueCredential(String credentialType, Map<String, Object> subjectClaims,
     List<String> holderX5cChain) throws MdocException
 ```
+
+## 1.14. Signed MSO extensions
+
+All PublicKey and JWK issuance paths provide an overload whose last parameter is
+`Map<String, Object> msoExtensions`. Each entry is encoded directly into the
+Mobile Security Object and is therefore covered by IssuerAuth. Existing
+overloads remain compatible and use an empty extension map.
+
+```java
+Map<String, Object> statusList = Map.of(
+    "idx", 42,
+    "uri", "https://issuer.example.com/status-lists/1");
+
+String credential = issuer.issueCredential(
+    credentialType,
+    subjectClaims,
+    holderJwk,
+    didPublicKey,
+    Map.of("status", Map.of("status_list", statusList))
+);
+```
+
+Extension names must be non-empty and cannot replace reserved MSO fields such
+as `version`, `digestAlgorithm`, `valueDigests`, `deviceKeyInfo`, `docType`, or
+`validityInfo`. A non-null map is required.
 
 # 2. OID4VP API List
 

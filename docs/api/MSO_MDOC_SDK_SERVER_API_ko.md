@@ -47,6 +47,7 @@ puppeteer:
   - [1.11. DID Signature 보정](#111-did-signature-보정)
   - [1.12. Low-level generateMdoc Overload](#112-low-level-generatemdoc-overload)
   - [1.13. Holder X.509 발급 지원 상태](#113-holder-x509-발급-지원-상태)
+  - [1.14. 서명된 MSO 확장 필드](#114-서명된-mso-확장-필드)
 - [2. OID4VPHandler](#2-oid4vphandler)
   - [2.1. createVPToken (docType 자동 결정)](#21-createvptoken-doctype-자동-결정)
   - [2.2. createVPToken (docType 자동 결정, Selective Disclosure)](#22-createvptoken-doctype-자동-결정-selective-disclosure)
@@ -524,6 +525,31 @@ public String generateMdoc(Map<String, Object> claims, CBORObject deviceKeyInfo,
 public String issueCredential(String credentialType, Map<String, Object> subjectClaims,
     List<String> holderX5cChain) throws MdocException
 ```
+
+### 1.14. 서명된 MSO 확장 필드
+
+PublicKey 및 JWK 기반 발급 API에는 마지막 파라미터로
+`Map<String, Object> msoExtensions`를 받는 오버로드가 제공됩니다. 각
+항목은 Mobile Security Object에 직접 인코딩되므로 IssuerAuth 서명 범위에
+포함됩니다. 기존 오버로드는 호환성을 유지하며 빈 확장 Map을 사용합니다.
+
+```java
+Map<String, Object> statusList = Map.of(
+    "idx", 42,
+    "uri", "https://issuer.example.com/status-lists/1");
+
+String credential = issuer.issueCredential(
+    credentialType,
+    subjectClaims,
+    holderJwk,
+    didPublicKey,
+    Map.of("status", Map.of("status_list", statusList))
+);
+```
+
+확장 필드 이름은 비어 있을 수 없으며 `version`, `digestAlgorithm`,
+`valueDigests`, `deviceKeyInfo`, `docType`, `validityInfo` 등 표준 MSO
+필드를 덮어쓸 수 없습니다. 확장 Map은 `null`일 수 없습니다.
 
 ## 2. OID4VPHandler
 
