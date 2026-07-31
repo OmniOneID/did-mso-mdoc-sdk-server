@@ -152,41 +152,81 @@ public class OID4VCIssuer {
 
   public String issueCredential(String credentialType, Map<String, Object> subjectClaims,
                                 PublicKey holderPublicKey) throws Exception {
+    return issueCredential(credentialType, subjectClaims, holderPublicKey, Map.of());
+  }
+
+  public String issueCredential(String credentialType, Map<String, Object> subjectClaims,
+                                PublicKey holderPublicKey,
+                                Map<String, Object> msoExtensions) throws Exception {
     return generateMdoc(subjectClaims, DeviceKeyInfoFactory.fromPublicKey(holderPublicKey),
-        compactSigner, issuerKid, issuerX5cChain, credentialType, keyId);
+        compactSigner, issuerKid, issuerX5cChain, credentialType, keyId, msoExtensions);
   }
 
   public String issueCredential(String credentialType, Map<String, Object> subjectClaims,
                                 PublicKey holderPublicKey, String didPublicKey) throws Exception {
+    return issueCredential(credentialType, subjectClaims, holderPublicKey, didPublicKey, Map.of());
+  }
+
+  public String issueCredential(String credentialType, Map<String, Object> subjectClaims,
+                                PublicKey holderPublicKey, String didPublicKey,
+                                Map<String, Object> msoExtensions) throws Exception {
     return generateMdoc(subjectClaims, DeviceKeyInfoFactory.fromPublicKey(holderPublicKey),
-        compactSigner, issuerKid, didPublicKey, credentialType, keyId);
+        compactSigner, issuerKid, didPublicKey, credentialType, keyId, msoExtensions);
   }
 
   public String issueCredential(String credentialType, Map<String, Object> subjectClaims,
                                 PublicKey holderPublicKey, boolean isPrivateKey)
       throws Exception {
+    return issueCredential(credentialType, subjectClaims, holderPublicKey, isPrivateKey, Map.of());
+  }
+
+  /**
+   * Issues an mdoc with additional fields embedded directly in the signed Mobile Security Object.
+   * Extension fields cannot replace standard MSO fields.
+   */
+  public String issueCredential(String credentialType, Map<String, Object> subjectClaims,
+                                PublicKey holderPublicKey, boolean isPrivateKey,
+                                Map<String, Object> msoExtensions) throws Exception {
     return generateMdoc(subjectClaims, DeviceKeyInfoFactory.fromPublicKey(holderPublicKey),
-        issuerPrivateKey, issuerX5cChain, credentialType);
+        issuerPrivateKey, issuerX5cChain, credentialType, msoExtensions);
   }
 
   public String issueCredential(String credentialType, Map<String, Object> subjectClaims,
                                 Map<String, Object> holderJwk) throws Exception {
+    return issueCredential(credentialType, subjectClaims, holderJwk, Map.of());
+  }
+
+  public String issueCredential(String credentialType, Map<String, Object> subjectClaims,
+                                Map<String, Object> holderJwk,
+                                Map<String, Object> msoExtensions) throws Exception {
     return generateMdoc(subjectClaims, DeviceKeyInfoFactory.fromJwk(holderJwk), compactSigner,
-        issuerKid, issuerX5cChain, credentialType, keyId);
+        issuerKid, issuerX5cChain, credentialType, keyId, msoExtensions);
   }
 
   public String issueCredential(String credentialType, Map<String, Object> subjectClaims,
                                 Map<String, Object> holderJwk, String didPublicKey)
       throws Exception {
+    return issueCredential(credentialType, subjectClaims, holderJwk, didPublicKey, Map.of());
+  }
+
+  public String issueCredential(String credentialType, Map<String, Object> subjectClaims,
+                                Map<String, Object> holderJwk, String didPublicKey,
+                                Map<String, Object> msoExtensions) throws Exception {
     return generateMdoc(subjectClaims, DeviceKeyInfoFactory.fromJwk(holderJwk), compactSigner,
-        issuerKid, didPublicKey, credentialType, keyId);
+        issuerKid, didPublicKey, credentialType, keyId, msoExtensions);
   }
 
   public String issueCredential(String credentialType, Map<String, Object> subjectClaims,
                                 Map<String, Object> holderJwk, boolean isPrivateKey)
       throws Exception {
+    return issueCredential(credentialType, subjectClaims, holderJwk, isPrivateKey, Map.of());
+  }
+
+  public String issueCredential(String credentialType, Map<String, Object> subjectClaims,
+                                Map<String, Object> holderJwk, boolean isPrivateKey,
+                                Map<String, Object> msoExtensions) throws Exception {
     return generateMdoc(subjectClaims, DeviceKeyInfoFactory.fromJwk(holderJwk), issuerPrivateKey,
-        issuerX5cChain, credentialType);
+        issuerX5cChain, credentialType, msoExtensions);
   }
 
   public String issueCredential(String credentialType, Map<String, Object> subjectClaims,
@@ -198,29 +238,62 @@ public class OID4VCIssuer {
                              CompactSigner compactSigner, String issuerKid,
                              List<String> issuerX5cChain, String credentialType, String keyId)
       throws Exception {
+    return generateMdoc(claims, deviceKeyInfo, compactSigner, issuerKid, issuerX5cChain,
+        credentialType, keyId, Map.of());
+  }
+
+  public String generateMdoc(Map<String, Object> claims, CBORObject deviceKeyInfo,
+                             CompactSigner compactSigner, String issuerKid,
+                             List<String> issuerX5cChain, String credentialType, String keyId,
+                             Map<String, Object> msoExtensions) throws Exception {
     return generateMdoc(claims, deviceKeyInfo,
-        CoseIssuerAuthSigners.compactX5c(compactSigner, keyId, issuerX5cChain), credentialType);
+        CoseIssuerAuthSigners.compactX5c(compactSigner, keyId, issuerX5cChain), credentialType,
+        msoExtensions);
   }
 
   public String generateMdoc(Map<String, Object> claims, CBORObject deviceKeyInfo,
                              CompactSigner compactSigner, String issuerKid, String didPublicKey,
                              String credentialType, String keyId) throws Exception {
+    return generateMdoc(claims, deviceKeyInfo, compactSigner, issuerKid, didPublicKey,
+        credentialType, keyId, Map.of());
+  }
+
+  public String generateMdoc(Map<String, Object> claims, CBORObject deviceKeyInfo,
+                             CompactSigner compactSigner, String issuerKid, String didPublicKey,
+                             String credentialType, String keyId,
+                             Map<String, Object> msoExtensions) throws Exception {
     return generateMdoc(claims, deviceKeyInfo,
         CoseIssuerAuthSigners.compactDid(compactSigner, keyId, issuerKid, didPublicKey),
-        credentialType);
+        credentialType, msoExtensions);
   }
 
   public String generateMdoc(Map<String, Object> claims, CBORObject deviceKeyInfo,
                              PrivateKey issuerPrivateKey, List<String> issuerX5cChain,
                              String credentialType) throws Exception {
+    return generateMdoc(claims, deviceKeyInfo, issuerPrivateKey, issuerX5cChain, credentialType,
+        Map.of());
+  }
+
+  public String generateMdoc(Map<String, Object> claims, CBORObject deviceKeyInfo,
+                             PrivateKey issuerPrivateKey, List<String> issuerX5cChain,
+                             String credentialType, Map<String, Object> msoExtensions)
+      throws Exception {
     return generateMdoc(claims, deviceKeyInfo,
-        CoseIssuerAuthSigners.privateKey(issuerPrivateKey, issuerX5cChain), credentialType);
+        CoseIssuerAuthSigners.privateKey(issuerPrivateKey, issuerX5cChain), credentialType,
+        msoExtensions);
   }
 
   private String generateMdoc(Map<String, Object> claims, CBORObject deviceKeyInfo,
                               IssuerAuthSigner signer, String credentialType) throws Exception {
+    return generateMdoc(claims, deviceKeyInfo, signer, credentialType, Map.of());
+  }
+
+  private String generateMdoc(Map<String, Object> claims, CBORObject deviceKeyInfo,
+                              IssuerAuthSigner signer, String credentialType,
+                              Map<String, Object> msoExtensions) throws Exception {
     DocumentProfile profile = DocumentProfile.fromCredentialType(credentialType);
-    IssuerSignedDocument mdocItems = msoBuilder.prepare(profile, claims, deviceKeyInfo);
+    IssuerSignedDocument mdocItems = msoBuilder.prepare(
+        profile, claims, deviceKeyInfo, msoExtensions);
     CBORObject issuerAuthObj = signer.sign(mdocItems.getTaggedMsoBytes());
     return msoBuilder.finalizeIssuerSigned(profile.namespace(), mdocItems.getIssuerSignedItems(),
         issuerAuthObj);

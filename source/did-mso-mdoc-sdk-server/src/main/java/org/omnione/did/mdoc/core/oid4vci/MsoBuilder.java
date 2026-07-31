@@ -41,8 +41,15 @@ final class MsoBuilder {
 
   IssuerSignedDocument prepare(DocumentProfile profile, Map<String, Object> claims,
                                CBORObject deviceKeyInfo) throws Exception {
+    return prepare(profile, claims, deviceKeyInfo, Map.of());
+  }
+
+  IssuerSignedDocument prepare(DocumentProfile profile, Map<String, Object> claims,
+                               CBORObject deviceKeyInfo,
+                               Map<String, Object> msoExtensions) throws Exception {
     OID4VCIssuer.validateNotNull(claims, "Subject claims");
     OID4VCIssuer.validateNotNull(deviceKeyInfo, "Device key info");
+    OID4VCIssuer.validateNotNull(msoExtensions, "MSO extensions");
 
     MessageDigest sha256 = MessageDigest.getInstance(MdocConstants.Mso.SHA_256);
     List<CBORObject> issuerSignedItems = new ArrayList<>();
@@ -57,7 +64,8 @@ final class MsoBuilder {
     }
 
     byte[] taggedMsoBytes = CBORObject.FromObject(
-        buildMso(profile, digestMap, deviceKeyInfo).EncodeToBytes()).WithTag(ISSUER_SIGNED_ITEM_TAG)
+        buildMso(profile, digestMap, deviceKeyInfo, msoExtensions).EncodeToBytes())
+        .WithTag(ISSUER_SIGNED_ITEM_TAG)
         .EncodeToBytes();
     return new IssuerSignedDocument(taggedMsoBytes, issuerSignedItems);
   }
@@ -88,7 +96,7 @@ final class MsoBuilder {
   }
 
   private CBORObject buildMso(DocumentProfile profile, Map<Integer, byte[]> digestMap,
-                              CBORObject deviceKeyInfo) {
+                              CBORObject deviceKeyInfo, Map<String, Object> msoExtensions) {
     CBORObject mso = CBORObject.NewMap();
     mso.Add(MdocConstants.Mso.VERSION, MdocConstants.Mso.VERSION_1_0);
     mso.Add(MdocConstants.Mso.DIGEST_ALGORITHM, MdocConstants.Mso.SHA_256);
@@ -102,6 +110,18 @@ final class MsoBuilder {
     mso.Add(MdocConstants.Mso.VALUE_DIGESTS, nsDigests);
     mso.Add(MdocConstants.Mso.DEVICE_KEY_INFO, deviceKeyInfo);
     mso.Add(MdocConstants.Mso.VALIDITY_INFO, buildValidityInfo());
+    for (Map.Entry<String, Object> extension : msoExtensions.entrySet()) {
+      String name = extension.getKey();
+      if (name == null || name.trim().isEmpty()) {
+        throw new org.omnione.did.mdoc.exception.MdocException(
+            "MSO extension name cannot be null or empty");
+      }
+      if (mso.ContainsKey(name)) {
+        throw new org.omnione.did.mdoc.exception.MdocException(
+            "MSO extension cannot replace reserved field: " + name);
+      }
+      mso.Add(name, prepareMdocValue(name, extension.getValue()));
+    }
     return mso;
   }
 

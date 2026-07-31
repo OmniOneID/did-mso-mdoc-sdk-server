@@ -16,15 +16,25 @@
 
 package org.omnione.did.mdoc.core.oid4vci;
 
+import COSE.Message;
+import COSE.MessageTag;
+import COSE.OneKey;
+import COSE.Sign1Message;
+import com.upokecenter.cbor.CBORObject;
 import org.junit.jupiter.api.Test;
+import org.omnione.did.mdoc.constant.MdocConstants;
 import org.omnione.did.mdoc.exception.MdocException;
 
 import java.security.KeyPair;
 import java.security.KeyPairGenerator;
 import java.security.spec.ECGenParameterSpec;
+import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 class OID4VCIssuerTest {
@@ -55,6 +65,49 @@ class OID4VCIssuerTest {
 
     assertThrows(MdocException.class, () -> issuer.issueCredential("unsupported",
         new LinkedHashMap<>(), holderJwk, true));
+  }
+
+  @Test
+  void msoExtensionsAreEmbeddedInSignedMsoNotNamespace() throws Exception {
+    KeyPair issuerKeyPair = generateKeyPair();
+    KeyPair holderKeyPair = generateKeyPair();
+    OID4VCIssuer issuer = new OID4VCIssuer(
+        issuerKeyPair.getPrivate(), "did:omn:issuer#assert");
+    Map<String, Object> status = Map.of("status_list", Map.of(
+        "uri", "https://issuer.example/status/1", "idx", 12L));
+
+    String encoded = issuer.issueCredential(
+        MdocConstants.DocType.EUDI_PID_1,
+        Map.of("given_name", "Alice"), holderKeyPair.getPublic(), true,
+        Map.of("status", status));
+
+    CBORObject issuerSigned = CBORObject.DecodeFromBytes(
+        Base64.getUrlDecoder().decode(encoded));
+    CBORObject issuerAuth = issuerSigned.get(MdocConstants.IssuerSigned.ISSUER_AUTH);
+    Sign1Message signed = (Sign1Message) Message.DecodeFromBytes(
+        issuerAuth.EncodeToBytes(), MessageTag.Sign1);
+    assertTrue(signed.validate(new OneKey(issuerKeyPair.getPublic(), null)));
+
+    CBORObject taggedMso = CBORObject.DecodeFromBytes(signed.GetContent());
+    CBORObject mso = CBORObject.DecodeFromBytes(taggedMso.GetByteString());
+    assertEquals("https://issuer.example/status/1",
+        mso.get("status").get("status_list").get("uri").AsString());
+    assertEquals(12L, mso.get("status").get("status_list").get("idx").AsInt64Value());
+
+    CBORObject namespaces = issuerSigned.get(MdocConstants.IssuerSigned.NAME_SPACES);
+    assertFalse(namespaces.toString().contains("status_list"));
+  }
+
+  @Test
+  void msoExtensionsCannotReplaceReservedFields() throws Exception {
+    KeyPair issuerKeyPair = generateKeyPair();
+    KeyPair holderKeyPair = generateKeyPair();
+    OID4VCIssuer issuer = new OID4VCIssuer(
+        issuerKeyPair.getPrivate(), "did:omn:issuer#assert");
+
+    assertThrows(MdocException.class, () -> issuer.issueCredential(
+        MdocConstants.DocType.EUDI_PID_1, Map.of(), holderKeyPair.getPublic(), true,
+        Map.of(MdocConstants.Mso.DOC_TYPE, "replacement")));
   }
 
   private static KeyPair generateKeyPair() throws Exception {
