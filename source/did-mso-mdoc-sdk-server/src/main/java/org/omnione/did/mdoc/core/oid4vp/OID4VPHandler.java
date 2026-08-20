@@ -353,7 +353,8 @@ public class OID4VPHandler {
       String responseUri) throws MdocException {
     try {
       // SessionTranscript (Appendix B.3.4)
-      CBORObject sessionTranscript = buildOID4VPSessionTranscript(clientId, nonce, responseUri);
+      CBORObject sessionTranscript =
+          buildOID4VPSessionTranscript(clientId, nonce, responseUri, null);
 
       // DeviceAuthentication
       CBORObject deviceAuthentication = CBORObject.NewArray();
@@ -412,15 +413,20 @@ public class OID4VPHandler {
    * Builds the OID4VP SessionTranscript per OpenID4VP Appendix B.3.4.
    *
    * <p>Structure: [null, null, [OpenID4VPHandover]] where OpenID4VPHandover
-   * contains the SHA-256 hash of [clientId, nonce, null, responseUri].</p>
+   * contains the SHA-256 hash of [clientId, nonce, jwkThumbprint, responseUri].</p>
    */
   private static CBORObject buildOID4VPSessionTranscript(String clientId, String nonce,
-      String responseUri) throws MdocException {
+      String responseUri, byte[] jwkThumbprint) throws MdocException {
     try {
+      // OpenID4VPHandoverInfo = [client_id, nonce, jwk_thumbprint, response_uri].
+      // jwk_thumbprint is the SHA-256 JWK Thumbprint (RFC 7638) of the Verifier's public
+      // encryption key when the Authorization Response is encrypted, null when it is plaintext.
+      // Holder-side entry points here only build plaintext responses, so they pass null; add a
+      // public overload carrying the thumbprint before signing an encrypted response.
       CBORObject handoverInfo = CBORObject.NewArray();
       handoverInfo.Add(clientId);
       handoverInfo.Add(nonce);
-      handoverInfo.Add(CBORObject.Null);
+      handoverInfo.Add(jwkThumbprint != null ? CBORObject.FromObject(jwkThumbprint) : CBORObject.Null);
       handoverInfo.Add(responseUri);
 
       byte[] handoverInfoHash = MessageDigest.getInstance("SHA-256")

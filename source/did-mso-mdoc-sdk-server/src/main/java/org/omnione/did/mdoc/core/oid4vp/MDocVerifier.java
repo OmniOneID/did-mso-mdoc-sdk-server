@@ -202,6 +202,20 @@ public class MDocVerifier {
    */
   public MDocClaimsSet verify(String mdocBase64, String clientId, String nonce,
       String responseUri) throws MdocException {
+    return verify(mdocBase64, clientId, nonce, responseUri, null);
+  }
+
+  /**
+   * Verifies an mDoc credential with optional DeviceAuth, binding the OID4VP session transcript
+   * to the Verifier's response encryption key.
+   *
+   * @param jwkThumbprint SHA-256 JWK Thumbprint (RFC 7638) of the Verifier's public encryption
+   *                      key when the Authorization Response is encrypted; {@code null} otherwise.
+   *                      A wallet computes the handover with this value, so passing the wrong one
+   *                      (or null for an encrypted response) makes DeviceAuth fail.
+   */
+  public MDocClaimsSet verify(String mdocBase64, String clientId, String nonce,
+      String responseUri, byte[] jwkThumbprint) throws MdocException {
     try {
       if (mdocBase64 == null || mdocBase64.trim().isEmpty()) {
         throw new MdocException(MdocErrorCode.ERR_CODE_GENERAL_NULL_PARAMETER.getMsg()
@@ -242,7 +256,7 @@ public class MDocVerifier {
 
       boolean hasDeviceAuthParams = clientId != null && nonce != null && responseUri != null;
       if (hasDeviceAuthParams) {
-        verifyDeviceAuth(mdocBase64, document, clientId, nonce, responseUri);
+        verifyDeviceAuth(mdocBase64, document, clientId, nonce, responseUri, jwkThumbprint);
       } else if (requireDeviceAuth) {
         throw new MdocException(MdocErrorCode.ERR_CODE_OID4VP_DEVICE_AUTH_FAILED.getMsg()
             + ": DeviceAuth required but clientId/nonce/responseUri not provided");
@@ -272,13 +286,24 @@ public class MDocVerifier {
    */
   public void verifyDeviceAuthOnly(String mdocBase64, String clientId, String nonce,
       String responseUri) throws MdocException {
+    verifyDeviceAuthOnly(mdocBase64, clientId, nonce, responseUri, null);
+  }
+
+  /**
+   * DeviceAuth-only verification bound to the Verifier's response encryption key.
+   *
+   * @param jwkThumbprint SHA-256 JWK Thumbprint (RFC 7638) of the Verifier's public encryption
+   *                      key when the response is encrypted; {@code null} for a plaintext response.
+   */
+  public void verifyDeviceAuthOnly(String mdocBase64, String clientId, String nonce,
+      String responseUri, byte[] jwkThumbprint) throws MdocException {
     if (mdocBase64 == null || mdocBase64.trim().isEmpty()) {
       throw new MdocException(MdocErrorCode.ERR_CODE_GENERAL_NULL_PARAMETER.getMsg()
           + ": mdocBase64");
     }
     this.requireDeviceAuth = true;
     CBORObject document = MDocParser.extractFirstDocument(mdocBase64);
-    verifyDeviceAuth(mdocBase64, document, clientId, nonce, responseUri);
+    verifyDeviceAuth(mdocBase64, document, clientId, nonce, responseUri, jwkThumbprint);
   }
 
   private void verifyCoseSign1Signature(CBORObject coseSign1, PublicKey publicKey) throws MdocException {
@@ -405,7 +430,8 @@ public class MDocVerifier {
   }
 
   private void verifyDeviceAuth(String mdocBase64, CBORObject document,
-      String clientId, String nonce, String responseUri) throws MdocException {
+      String clientId, String nonce, String responseUri, byte[] jwkThumbprint)
+      throws MdocException {
     CBORObject deviceSigned = document.get(MdocConstants.Document.DEVICE_SIGNED);
     if (deviceSigned == null) {
       if (requireDeviceAuth) {
@@ -436,7 +462,8 @@ public class MDocVerifier {
       return;
     }
 
-    CBORObject sessionTranscript = buildOID4VPSessionTranscript(clientId, nonce, responseUri);
+    CBORObject sessionTranscript =
+        buildOID4VPSessionTranscript(clientId, nonce, responseUri, jwkThumbprint);
 
     CBORObject docTypeObj = document.get(MdocConstants.Document.DOC_TYPE);
     if (docTypeObj == null) {
@@ -474,12 +501,16 @@ public class MDocVerifier {
   }
 
   private CBORObject buildOID4VPSessionTranscript(String clientId, String nonce,
-      String responseUri) throws MdocException {
+      String responseUri, byte[] jwkThumbprint) throws MdocException {
     try {
+      // OpenID4VPHandoverInfo = [client_id, nonce, jwk_thumbprint, response_uri].
+      // The third element carries the SHA-256 JWK Thumbprint of the Verifier's public encryption
+      // key when the Authorization Response is encrypted, and null when it is sent in plaintext.
+      // Hardcoding null here silently breaks DeviceAuth against any wallet that encrypts.
       CBORObject handoverInfo = CBORObject.NewArray();
       handoverInfo.Add(clientId);
       handoverInfo.Add(nonce);
-      handoverInfo.Add(CBORObject.Null);
+      handoverInfo.Add(jwkThumbprint != null ? CBORObject.FromObject(jwkThumbprint) : CBORObject.Null);
       handoverInfo.Add(responseUri);
 
       byte[] handoverInfoHash = MessageDigest.getInstance("SHA-256")
