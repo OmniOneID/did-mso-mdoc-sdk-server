@@ -23,6 +23,7 @@ import org.omnione.did.mdoc.datamodel.IssuerSignedDocument;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.Date;
@@ -126,7 +127,7 @@ final class MsoBuilder {
   }
 
   private CBORObject buildValidityInfo() {
-    Instant now = Instant.now();
+    Instant now = Instant.now().truncatedTo(ChronoUnit.SECONDS);
     Date signed = Date.from(now);
 
     CBORObject validityInfo = CBORObject.NewMap();
@@ -155,10 +156,10 @@ final class MsoBuilder {
     }
 
     CBORObject cborValue = CBORObject.FromObject(value);
-    if ("birth_date".equals(key)) {
+    if ("birth_date".equals(key) || "expiry_date".equals(key)) {
       return cborValue.WithTag(FULL_DATE_TAG);
     }
-    if ("issue_date".equals(key) || "expiry_date".equals(key)) {
+    if ("issue_date".equals(key)) {
       return cborValue.WithTag(DATE_TIME_TAG);
     }
     return cborValue;
