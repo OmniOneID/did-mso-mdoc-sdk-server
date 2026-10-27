@@ -21,13 +21,14 @@ puppeteer:
 |------|------|
 | 주제 | MSO MDOC SDK Server API |
 | 작성 | 오픈소스개발팀 |
-| 일자 | 2026-06-19 |
+| 일자 | 2026-10-27 |
 | 버전 | v3.0.0 |
 
 | 버전 | 일자 | 변경 내용 |
 |------|------|-----------|
 | v3.0.0 | 2026-03-03 | 초안 작성 |
 | v3.0.0 | 2026-06-19 | DID 기반 IssuerAuth API 추가 및 Parser 접근 수준 동기화 |
+| v3.0.0 | 2026-10-27 | DID 기반 검증 API 및 암호화 응답용 JWK Thumbprint 바인딩 추가 |
 
 <br>
 
@@ -68,6 +69,10 @@ puppeteer:
   - [3.8. requireValidityInfo](#38-requirevalidityinfo)
   - [3.9. verify (기본)](#39-verify-기본)
   - [3.10. verify (DeviceAuth 포함)](#310-verify-deviceauth-포함)
+  - [3.11. verify (DeviceAuth, 응답 암호화 키 포함)](#311-verify-deviceauth-응답-암호화-키-포함)
+  - [3.12. verifyWithIssuerPublicKey (DID 기반 검증)](#312-verifywithissuerpublickey-did-기반-검증)
+  - [3.13. verifyDeviceAuthOnly (기본)](#313-verifydeviceauthonly-기본)
+  - [3.14. verifyDeviceAuthOnly (응답 암호화 키 포함)](#314-verifydeviceauthonly-응답-암호화-키-포함)
 - [4. MDocParser](#4-mdocparser)
   - [4.1. decodeBase64](#41-decodebase64)
   - [4.2. decodeDeviceResponse](#42-decodedeviceresponse)
@@ -79,6 +84,7 @@ puppeteer:
   - [4.8. cborToJavaObject](#48-cbortojavaobject)
   - [4.9. isDeviceResponse](#49-isdeviceresponse)
   - [4.10. extractDeviceKeyBytes](#410-extractdevicekeybytes)
+  - [4.11. extractIssuerKid](#411-extractissuerkid)
 - [5. IssuerSignedItemFilter](#5-issuersigneditemfilter)
   - [5.1. filterNameSpaces](#51-filternamespaces)
 - [인터페이스 목록](#인터페이스-목록)
@@ -1334,6 +1340,183 @@ Set<String> namespaces = result.getNameSpaces();
 
 <br>
 
+### 3.11. verify (DeviceAuth, 응답 암호화 키 포함)
+
+### 클래스명
+`MDocVerifier`
+
+### 함수명
+`verify`
+
+### 함수 설명
+`DeviceAuth를 Verifier의 응답 암호화 키에 바인딩하여 mDoc VP Token을 검증한다. verify (DeviceAuth 포함)과 같은 검증을 수행하고, SessionTranscript를 만들 때 OpenID4VPHandoverInfo [client_id, nonce, jwk_thumbprint, response_uri]에 jwkThumbprint를 넣는다. Authorization Response가 암호화된 경우 이 오버로드를 사용한다. Wallet은 thumbprint를 넣어 handover를 계산하므로, 누락하면 DeviceAuth 검증이 실패한다.`
+
+### 입력 파라미터
+
+| Parameter | Type | Description | **M/O** | **비고** |
+|-----------|------|-------------|---------|----------|
+| mdocBase64 | String | Base64URL 인코딩된 DeviceResponse | M | VP Token |
+| clientId | String | Verifier의 클라이언트 ID | O | null이면 DeviceAuth 검증 skip |
+| nonce | String | 검증 요청 nonce | O | null이면 DeviceAuth 검증 skip |
+| responseUri | String | 응답 URI | O | null이면 DeviceAuth 검증 skip |
+| jwkThumbprint | byte[] | Verifier 암호화 공개키의 SHA-256 JWK Thumbprint (RFC 7638) | O | 평문 응답이면 null (verify (DeviceAuth 포함)과 동일) |
+
+### 출력 파라미터
+
+| Type | Description | **M/O** | **비고** |
+|------|-------------|---------|----------|
+| MDocClaimsSet | 검증된 클레임 셋 | M | 네임스페이스 기반 클레임 접근 |
+
+### 함수 선언부
+```java
+public MDocClaimsSet verify(String mdocBase64, String clientId, String nonce, String responseUri, byte[] jwkThumbprint) throws MdocException
+```
+
+### 사용 예시
+```java
+// 요청에 담아 보낸 암호화 공개키의 SHA-256 JWK Thumbprint (RFC 7638)
+byte[] jwkThumbprint = ...;
+
+MDocVerifier verifier = new MDocVerifier(trustedRoots)
+    .requireDeviceAuth(true);
+
+MDocVerifier.MDocClaimsSet result = verifier.verify(
+    vpToken,
+    "decentralized_identifier:did:omn:verifier",
+    "test-nonce-12345",
+    "https://omnione.org/verifier/response",
+    jwkThumbprint
+);
+```
+
+<br>
+
+### 3.12. verifyWithIssuerPublicKey (DID 기반 검증)
+
+### 클래스명
+`MDocVerifier`
+
+### 함수명
+`verifyWithIssuerPublicKey`
+
+### 함수 설명
+`호출자가 전달한 Issuer 공개키로 DID 기반(kid 방식) mso_mdoc을 검증한다. x5chain이 필요 없다. IssuerAuth COSE_Sign1 서명과 IssuerSignedItem digest를 검증한다. 인증서 체인 검증과 DeviceAuth 검증은 하지 않으므로 Holder 바인딩은 verifyDeviceAuthOnly로 따로 검증한다. Issuer 공개키는 보통 extractIssuerKid로 얻은 kid의 DID Document에서 조회한다.`
+
+### 입력 파라미터
+
+| Parameter | Type | Description | **M/O** | **비고** |
+|-----------|------|-------------|---------|----------|
+| mdocBase64 | String | Base64URL 인코딩된 DeviceResponse | M | VP Token |
+| issuerPublicKeyBase64 | String | Issuer EC P-256 공개키 point | M | Base64 또는 Base64URL, 압축/비압축 모두 가능 |
+
+### 출력 파라미터
+
+| Type | Description | **M/O** | **비고** |
+|------|-------------|---------|----------|
+| MDocClaimsSet | 검증된 클레임 셋 | M | 네임스페이스 기반 클레임 접근 |
+
+### 함수 선언부
+```java
+public MDocClaimsSet verifyWithIssuerPublicKey(String mdocBase64, String issuerPublicKeyBase64) throws MdocException
+```
+
+### 사용 예시
+```java
+String kid = MDocParser.extractIssuerKid(vpToken); // 예: did:omn:issuer?versionId=1#assert
+String issuerPublicKey = ...; // Issuer DID Document에서 kid가 가리키는 공개키 조회
+
+MDocVerifier verifier = new MDocVerifier();
+MDocVerifier.MDocClaimsSet result = verifier.verifyWithIssuerPublicKey(vpToken, issuerPublicKey);
+
+verifier.verifyDeviceAuthOnly(vpToken, clientId, nonce, responseUri);
+```
+
+<br>
+
+### 3.13. verifyDeviceAuthOnly (기본)
+
+### 클래스명
+`MDocVerifier`
+
+### 함수명
+`verifyDeviceAuthOnly`
+
+### 함수 설명
+`x5chain 없이 mDoc DeviceResponse의 DeviceAuth(Holder 바인딩)만 검증한다. MSO의 deviceKey로 OID4VP SessionTranscript에 대한 DeviceAuth 서명을 검증한다. verify는 x5chain을 요구하므로, DID 기반 mso_mdoc에서는 verifyWithIssuerPublicKey와 함께 이 함수를 사용한다. 호출하면 해당 인스턴스의 requireDeviceAuth가 켜지므로 deviceSigned, deviceAuth, deviceSignature가 없으면 오류가 난다.`
+
+### 입력 파라미터
+
+| Parameter | Type | Description | **M/O** | **비고** |
+|-----------|------|-------------|---------|----------|
+| mdocBase64 | String | Base64URL 인코딩된 DeviceResponse | M | VP Token |
+| clientId | String | Verifier의 클라이언트 ID | M | SessionTranscript 입력값 |
+| nonce | String | 검증 요청 nonce | M | SessionTranscript 입력값 |
+| responseUri | String | 응답 URI | M | SessionTranscript 입력값 |
+
+### 출력 파라미터
+
+| Type | Description | **M/O** | **비고** |
+|------|-------------|---------|----------|
+| void | - | - | DeviceAuth 검증 실패 시 MdocException 발생 |
+
+### 함수 선언부
+```java
+public void verifyDeviceAuthOnly(String mdocBase64, String clientId, String nonce, String responseUri) throws MdocException
+```
+
+### 사용 예시
+```java
+MDocVerifier verifier = new MDocVerifier();
+verifier.verifyDeviceAuthOnly(
+    vpToken,
+    "decentralized_identifier:did:omn:verifier",
+    "test-nonce-12345",
+    "https://omnione.org/verifier/response"
+);
+```
+
+<br>
+
+### 3.14. verifyDeviceAuthOnly (응답 암호화 키 포함)
+
+### 클래스명
+`MDocVerifier`
+
+### 함수명
+`verifyDeviceAuthOnly`
+
+### 함수 설명
+`verifyDeviceAuthOnly (기본)과 같으며, jwkThumbprint로 SessionTranscript를 Verifier의 응답 암호화 키에 바인딩한다. Authorization Response가 암호화된 경우 이 오버로드를 사용한다.`
+
+### 입력 파라미터
+
+| Parameter | Type | Description | **M/O** | **비고** |
+|-----------|------|-------------|---------|----------|
+| mdocBase64 | String | Base64URL 인코딩된 DeviceResponse | M | VP Token |
+| clientId | String | Verifier의 클라이언트 ID | M | SessionTranscript 입력값 |
+| nonce | String | 검증 요청 nonce | M | SessionTranscript 입력값 |
+| responseUri | String | 응답 URI | M | SessionTranscript 입력값 |
+| jwkThumbprint | byte[] | Verifier 암호화 공개키의 SHA-256 JWK Thumbprint (RFC 7638) | O | 평문 응답이면 null |
+
+### 출력 파라미터
+
+| Type | Description | **M/O** | **비고** |
+|------|-------------|---------|----------|
+| void | - | - | DeviceAuth 검증 실패 시 MdocException 발생 |
+
+### 함수 선언부
+```java
+public void verifyDeviceAuthOnly(String mdocBase64, String clientId, String nonce, String responseUri, byte[] jwkThumbprint) throws MdocException
+```
+
+### 사용 예시
+```java
+MDocVerifier verifier = new MDocVerifier();
+verifier.verifyDeviceAuthOnly(vpToken, clientId, nonce, responseUri, jwkThumbprint);
+```
+
+<br>
+
 ## 4. MDocParser
 
 MDocParser 클래스는 mDoc CBOR 구조를 파싱하기 위한 유틸리티 클래스이다. DeviceResponse, IssuerAuth, MSO, DeviceKey 등의 CBOR 구조를 추출하고 Java 객체로 변환한다.
@@ -1672,6 +1855,42 @@ mDoc 또는 DeviceResponse의 MSO에서 Encode된 Device Public Key를 추출합
 
 ```java
 public static byte[] extractDeviceKeyBytes(String mdocBase64) throws MdocException
+```
+
+### 4.11. extractIssuerKid
+
+### 클래스명
+`MDocParser`
+
+### 함수명
+`extractIssuerKid`
+
+### 함수 설명
+`DID 기반 mso_mdoc의 IssuerAuth COSE_Sign1에서 Issuer kid(COSE 헤더 label 4)를 추출한다. unprotected 헤더를 먼저 확인하고 없으면 protected 헤더를 확인한다. unprotected 헤더의 kid는 서명 범위에 포함되지 않으므로 Issuer 공개키 조회에만 사용하고, 서명은 verifyWithIssuerPublicKey로 검증한다.`
+
+### 입력 파라미터
+
+| Parameter | Type | Description | **M/O** | **비고** |
+|-----------|------|-------------|---------|----------|
+| mdocBase64 | String | Base64URL 또는 Base64 인코딩된 DeviceResponse | M | - |
+
+### 출력 파라미터
+
+| Type | Description | **M/O** | **비고** |
+|------|-------------|---------|----------|
+| String | Issuer kid (예: did:omn:issuer?versionId=1#assert) | O | 없거나 파싱할 수 없으면 null |
+
+### 함수 선언부
+```java
+public static String extractIssuerKid(String mdocBase64)
+```
+
+### 사용 예시
+```java
+String kid = MDocParser.extractIssuerKid(vpToken);
+if (kid != null) {
+    // DID 기반 mso_mdoc: DID Document에서 Issuer 공개키를 조회한 뒤 verifyWithIssuerPublicKey 호출
+}
 ```
 
 ## 5. IssuerSignedItemFilter
