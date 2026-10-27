@@ -18,6 +18,7 @@ package org.omnione.did.mdoc.core.oid4vp;
 
 import com.upokecenter.cbor.CBORObject;
 import com.upokecenter.cbor.CBORType;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.LinkedHashMap;
@@ -303,6 +304,62 @@ public final class MDocParser {
       return null;
     }
     return deviceKey.EncodeToBytes();
+  }
+
+  /**
+   * Extracts the DID-native issuer kid (COSE header label 4) from the IssuerAuth COSE_Sign1.
+   * Checks the unprotected header first, then the protected header (mirrors x5chain extraction).
+   * The kid is not covered by the COSE_Sign1 signature when carried in the unprotected header.
+   *
+   * @param mdocBase64 Base64URL or Base64 encoded mDoc DeviceResponse
+   * @return the kid string (e.g. {@code did:omn:issuer?versionId=1#assert}), or null if absent/unparseable
+   */
+  public static String extractIssuerKid(String mdocBase64) {
+    if (mdocBase64 == null || mdocBase64.trim().isEmpty()) {
+      return null;
+    }
+    try {
+      CBORObject issuerAuth = extractIssuerAuth(mdocBase64);
+      if (issuerAuth == null || issuerAuth.size() < 2) {
+        return null;
+      }
+      // 1) unprotected header (index 1)
+      String kid = readKid(issuerAuth.get(1));
+      if (kid != null) {
+        return kid;
+      }
+      // 2) protected header (index 0, bstr-wrapped CBOR map) — robustness
+      CBORObject protectedBstr = issuerAuth.get(0);
+      if (protectedBstr != null) {
+        try {
+          return readKid(CBORObject.DecodeFromBytes(protectedBstr.GetByteString()));
+        } catch (Exception ignored) {
+          // fallthrough
+        }
+      }
+      return null;
+    } catch (Exception e) {
+      return null;
+    }
+  }
+
+  private static String readKid(CBORObject header) {
+    if (header == null || header.getType() != CBORType.Map) {
+      return null;
+    }
+    CBORObject kid = header.get(CBORObject.FromObject(4)); // COSE label 4 = kid
+    if (kid == null) {
+      return null;
+    }
+    String value;
+    if (kid.getType() == CBORType.TextString) {
+      value = kid.AsString();
+    } else if (kid.getType() == CBORType.ByteString) {
+      value = new String(kid.GetByteString(), StandardCharsets.UTF_8);
+    } else {
+      return null;
+    }
+    return value.isBlank() ? null : value;
   }
 
   private static List<byte[]> parseX5Chain(CBORObject x5chainObj) {

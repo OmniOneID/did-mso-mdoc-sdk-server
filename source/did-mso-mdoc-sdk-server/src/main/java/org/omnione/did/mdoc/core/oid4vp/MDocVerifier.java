@@ -202,6 +202,20 @@ public class MDocVerifier {
    */
   public MDocClaimsSet verify(String mdocBase64, String clientId, String nonce,
       String responseUri) throws MdocException {
+    return verify(mdocBase64, clientId, nonce, responseUri, null);
+  }
+
+  /**
+   * Verifies an mDoc credential with optional DeviceAuth, binding the OID4VP session transcript
+   * to the Verifier's response encryption key.
+   *
+   * @param jwkThumbprint SHA-256 JWK Thumbprint (RFC 7638) of the Verifier's public encryption
+   *                      key when the Authorization Response is encrypted; {@code null} otherwise.
+   *                      A wallet computes the handover with this value, so passing the wrong one
+   *                      (or null for an encrypted response) makes DeviceAuth fail.
+   */
+  public MDocClaimsSet verify(String mdocBase64, String clientId, String nonce,
+      String responseUri, byte[] jwkThumbprint) throws MdocException {
     try {
       if (mdocBase64 == null || mdocBase64.trim().isEmpty()) {
         throw new MdocException(MdocErrorCode.ERR_CODE_GENERAL_NULL_PARAMETER.getMsg()
@@ -242,7 +256,7 @@ public class MDocVerifier {
 
       boolean hasDeviceAuthParams = clientId != null && nonce != null && responseUri != null;
       if (hasDeviceAuthParams) {
-        verifyDeviceAuth(mdocBase64, document, clientId, nonce, responseUri);
+        verifyDeviceAuth(mdocBase64, document, clientId, nonce, responseUri, jwkThumbprint);
       } else if (requireDeviceAuth) {
         throw new MdocException(MdocErrorCode.ERR_CODE_OID4VP_DEVICE_AUTH_FAILED.getMsg()
             + ": DeviceAuth required but clientId/nonce/responseUri not provided");
@@ -253,6 +267,43 @@ public class MDocVerifier {
     } catch (GeneralSecurityException e) {
       throw new MdocException("mdoc verification failed: " + e.getMessage(), e);
     }
+  }
+
+  /**
+   * Verifies ONLY the DeviceAuth (holder binding) half of an mso_mdoc, with no x5chain requirement.
+   *
+   * <p>DeviceAuth uses the deviceKey carried in the MSO (a pure COSE_Key public key), never X.509.
+   * For DID-native (kid-based) mso_mdoc the IssuerAuth is verified separately via
+   * {@link #verifyWithIssuerPublicKey(String, String)}, so the x5chain-coupled
+   * {@link #verify(String, String, String, String)} (which throws when no x5chain is present)
+   * cannot be used for the binding check. This method runs the DeviceAuth verification in isolation.
+   *
+   * @param mdocBase64  Base64URL-encoded mDoc DeviceResponse
+   * @param clientId    OID4VP client_id (SessionTranscript)
+   * @param nonce       OID4VP nonce (SessionTranscript)
+   * @param responseUri OID4VP response_uri (SessionTranscript)
+   * @throws MdocException if DeviceAuth verification fails
+   */
+  public void verifyDeviceAuthOnly(String mdocBase64, String clientId, String nonce,
+      String responseUri) throws MdocException {
+    verifyDeviceAuthOnly(mdocBase64, clientId, nonce, responseUri, null);
+  }
+
+  /**
+   * DeviceAuth-only verification bound to the Verifier's response encryption key.
+   *
+   * @param jwkThumbprint SHA-256 JWK Thumbprint (RFC 7638) of the Verifier's public encryption
+   *                      key when the response is encrypted; {@code null} for a plaintext response.
+   */
+  public void verifyDeviceAuthOnly(String mdocBase64, String clientId, String nonce,
+      String responseUri, byte[] jwkThumbprint) throws MdocException {
+    if (mdocBase64 == null || mdocBase64.trim().isEmpty()) {
+      throw new MdocException(MdocErrorCode.ERR_CODE_GENERAL_NULL_PARAMETER.getMsg()
+          + ": mdocBase64");
+    }
+    this.requireDeviceAuth = true;
+    CBORObject document = MDocParser.extractFirstDocument(mdocBase64);
+    verifyDeviceAuth(mdocBase64, document, clientId, nonce, responseUri, jwkThumbprint);
   }
 
   private void verifyCoseSign1Signature(CBORObject coseSign1, PublicKey publicKey) throws MdocException {
@@ -379,7 +430,8 @@ public class MDocVerifier {
   }
 
   private void verifyDeviceAuth(String mdocBase64, CBORObject document,
-      String clientId, String nonce, String responseUri) throws MdocException {
+      String clientId, String nonce, String responseUri, byte[] jwkThumbprint)
+      throws MdocException {
     CBORObject deviceSigned = document.get(MdocConstants.Document.DEVICE_SIGNED);
     if (deviceSigned == null) {
       if (requireDeviceAuth) {
@@ -410,7 +462,8 @@ public class MDocVerifier {
       return;
     }
 
-    CBORObject sessionTranscript = buildOID4VPSessionTranscript(clientId, nonce, responseUri);
+    CBORObject sessionTranscript =
+        buildOID4VPSessionTranscript(clientId, nonce, responseUri, jwkThumbprint);
 
     CBORObject docTypeObj = document.get(MdocConstants.Document.DOC_TYPE);
     if (docTypeObj == null) {
@@ -448,12 +501,16 @@ public class MDocVerifier {
   }
 
   private CBORObject buildOID4VPSessionTranscript(String clientId, String nonce,
-      String responseUri) throws MdocException {
+      String responseUri, byte[] jwkThumbprint) throws MdocException {
     try {
+      // OpenID4VPHandoverInfo = [client_id, nonce, jwk_thumbprint, response_uri].
+      // The third element carries the SHA-256 JWK Thumbprint of the Verifier's public encryption
+      // key when the Authorization Response is encrypted, and null when it is sent in plaintext.
+      // Hardcoding null here silently breaks DeviceAuth against any wallet that encrypts.
       CBORObject handoverInfo = CBORObject.NewArray();
       handoverInfo.Add(clientId);
       handoverInfo.Add(nonce);
-      handoverInfo.Add(CBORObject.Null);
+      handoverInfo.Add(jwkThumbprint != null ? CBORObject.FromObject(jwkThumbprint) : CBORObject.Null);
       handoverInfo.Add(responseUri);
 
       byte[] handoverInfoHash = MessageDigest.getInstance("SHA-256")
@@ -597,6 +654,72 @@ public class MDocVerifier {
     } catch (GeneralSecurityException e) {
       throw new MdocException(MdocErrorCode.ERR_CODE_OID4VP_UNSUPPORTED_KEY.getMsg()
           + ": Failed to convert COSE key to PublicKey: " + e.getMessage(), e);
+    }
+  }
+
+  /**
+   * Verifies a DID-native (kid-based) mso_mdoc against a caller-supplied issuer public key.
+   * Performs IssuerAuth COSE_Sign1 signature + IssuerSignedItem digest verification.
+   * DeviceAuth (holder binding) is validated separately, so it is not performed here —
+   * matching the issuer-side guarantees of {@link #verifyWithX5c(String, java.util.List)}.
+   *
+   * @param mdocBase64            Base64URL-encoded mDoc DeviceResponse (no x5chain required)
+   * @param issuerPublicKeyBase64 issuer EC P-256 point, base64 (std or url), compressed or uncompressed
+   * @return verified claims set
+   * @throws MdocException if signature or digest verification fails
+   */
+  public MDocClaimsSet verifyWithIssuerPublicKey(String mdocBase64, String issuerPublicKeyBase64)
+      throws MdocException {
+    if (mdocBase64 == null || mdocBase64.trim().isEmpty()) {
+      throw new MdocException(MdocErrorCode.ERR_CODE_GENERAL_NULL_PARAMETER.getMsg() + ": mdocBase64");
+    }
+    if (issuerPublicKeyBase64 == null || issuerPublicKeyBase64.trim().isEmpty()) {
+      throw new MdocException(MdocErrorCode.ERR_CODE_GENERAL_NULL_PARAMETER.getMsg()
+          + ": issuerPublicKey");
+    }
+
+    CBORObject document = MDocParser.extractFirstDocument(mdocBase64);
+    CBORObject issuerSigned = document.get(MdocConstants.Document.ISSUER_SIGNED);
+    if (issuerSigned == null) {
+      throw new MdocException(MdocErrorCode.ERR_CODE_OID4VP_INVALID_CREDENTIAL.getMsg()
+          + ": No issuerSigned found");
+    }
+    CBORObject issuerAuth = issuerSigned.get(MdocConstants.IssuerSigned.ISSUER_AUTH);
+    if (issuerAuth == null || issuerAuth.getType() != CBORType.Array) {
+      throw new MdocException(MdocErrorCode.ERR_CODE_OID4VP_INVALID_CREDENTIAL.getMsg()
+          + ": No issuerAuth (COSE_Sign1) found");
+    }
+
+    PublicKey issuerKey = decodeEcPoint(issuerPublicKeyBase64);
+
+    verifyCoseSign1Signature(issuerAuth, issuerKey);      // IssuerAuth signature (existing private)
+    verifyIssuerSignedItemDigests(document, issuerAuth);  // claim <-> MSO digest binding (existing private)
+
+    return buildClaimsSet(document);                      // existing private
+  }
+
+  /** Decodes an EC P-256 point (compressed/uncompressed, base64 std or url) into a PublicKey. */
+  private PublicKey decodeEcPoint(String base64Point) throws MdocException {
+    try {
+      byte[] pt;
+      try {
+        pt = java.util.Base64.getDecoder().decode(base64Point.trim());
+      } catch (IllegalArgumentException e) {
+        String t = base64Point.trim();
+        int pad = (4 - (t.length() % 4)) % 4;
+        pt = java.util.Base64.getUrlDecoder().decode(t + "=".repeat(pad));
+      }
+      org.bouncycastle.jce.spec.ECNamedCurveParameterSpec bc =
+          org.bouncycastle.jce.ECNamedCurveTable.getParameterSpec("secp256r1");
+      org.bouncycastle.math.ec.ECPoint q = bc.getCurve().decodePoint(pt).normalize();
+      java.security.spec.ECParameterSpec ecSpec = getECParameterSpec("secp256r1");
+      java.security.spec.ECPoint jcePoint = new java.security.spec.ECPoint(
+          q.getAffineXCoord().toBigInteger(), q.getAffineYCoord().toBigInteger());
+      return KeyFactory.getInstance("EC", "BC")
+          .generatePublic(new ECPublicKeySpec(jcePoint, ecSpec));
+    } catch (Exception e) {
+      throw new MdocException(MdocErrorCode.ERR_CODE_OID4VP_UNSUPPORTED_KEY.getMsg()
+          + ": Failed to decode issuer EC point: " + e.getMessage(), e);
     }
   }
 

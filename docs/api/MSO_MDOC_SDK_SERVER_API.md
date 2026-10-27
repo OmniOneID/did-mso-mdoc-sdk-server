@@ -21,12 +21,14 @@ puppeteer:
 | -------------- | -------------------------- |
 | Subject        | MSO MDOC SDK Server API    |
 | Author         | OpenSource R&D Team          |
-| Date           | 2026-03-03                 |
+| Date           | 2026-10-27                 |
 | Version        | v3.0.0                     |
 
 | Version | Date       | Changes                  |
 | ------- | ---------- | ------------------------ |
 | v3.0.0  | 2026-03-03 | Initial version          |
+| v3.0.0  | 2026-06-19 | Added DID-based IssuerAuth APIs and synchronized parser visibility |
+| v3.0.0  | 2026-10-27 | Added DID-native verification APIs and JWK thumbprint binding for encrypted responses |
 
 <div style="page-break-after: always;"></div>
 
@@ -41,6 +43,12 @@ puppeteer:
   - [1.6. issueCredential (with PublicKey, PrivateKey)](#16-issuecredential-with-publickey-privatekey)
   - [1.7. issueCredential (with JWK)](#17-issuecredential-with-jwk)
   - [1.8. issueCredential (with JWK, PrivateKey)](#18-issuecredential-with-jwk-privatekey)
+  - [1.9. issueCredential (with PublicKey, DID public key)](#19-issuecredential-with-publickey-did-public-key)
+  - [1.10. issueCredential (with JWK, DID public key)](#110-issuecredential-with-jwk-did-public-key)
+  - [1.11. DID signature refinement](#111-did-signature-refinement)
+  - [1.12. Low-level generateMdoc overloads](#112-low-level-generatemdoc-overloads)
+  - [1.13. Holder X.509 issuance status](#113-holder-x509-issuance-status)
+  - [1.14. Signed MSO extensions](#114-signed-mso-extensions)
 - [2. OID4VP API List](#2-oid4vp-api-list)
   - [2.1. createVPToken (auto-resolve docType)](#21-createvptoken-auto-resolve-doctype)
   - [2.2. createVPToken (auto-resolve docType, selective disclosure)](#22-createvptoken-auto-resolve-doctype-selective-disclosure)
@@ -61,6 +69,10 @@ puppeteer:
   - [3.8. requireValidityInfo](#38-requirevalidityinfo)
   - [3.9. verify (String)](#39-verify-string)
   - [3.10. verify (String, String, String, String)](#310-verify-string-string-string-string)
+  - [3.11. verify (String, String, String, String, byte[])](#311-verify-string-string-string-string-byte)
+  - [3.12. verifyWithIssuerPublicKey (String, String)](#312-verifywithissuerpublickey-string-string)
+  - [3.13. verifyDeviceAuthOnly (String, String, String, String)](#313-verifydeviceauthonly-string-string-string-string)
+  - [3.14. verifyDeviceAuthOnly (String, String, String, String, byte[])](#314-verifydeviceauthonly-string-string-string-string-byte)
 - [4. Parser API List](#4-parser-api-list)
   - [4.1. decodeBase64](#41-decodebase64)
   - [4.2. decodeDeviceResponse](#42-decodedeviceresponse)
@@ -70,6 +82,9 @@ puppeteer:
   - [4.6. extractMSO](#46-extractmso)
   - [4.7. extractDeviceKey](#47-extractdevicekey)
   - [4.8. cborToJavaObject](#48-cbortojavaobject)
+  - [4.9. isDeviceResponse](#49-isdeviceresponse)
+  - [4.10. extractDeviceKeyBytes](#410-extractdevicekeybytes)
+  - [4.11. extractIssuerKid](#411-extractissuerkid)
 - [5. Filter API List](#5-filter-api-list)
   - [5.1. filterNameSpaces](#51-filternamespaces)
 - [6. Interface List](#6-interface-list)
@@ -405,6 +420,96 @@ holderJwk.put("y", "base64url-encoded-y-coordinate");
 
 String issuerSignedBase64 = issuer.issueCredential("eu.europa.ec.eudi.pid.1", claims, holderJwk, true);
 ```
+
+## 1.9. issueCredential (with PublicKey, DID public key)
+
+Issues an mDoc whose IssuerAuth uses the COSE `kid` header rather than `x5chain`. This overload requires an issuer created with `CompactSigner`; `didPublicKey` is used to normalize the returned signature.
+
+```java
+public String issueCredential(
+    String credentialType,
+    Map<String, Object> subjectClaims,
+    PublicKey holderPublicKey,
+    String didPublicKey
+) throws Exception
+```
+
+## 1.10. issueCredential (with JWK, DID public key)
+
+Same DID-based IssuerAuth flow using the holder JWK as DeviceKeyInfo input.
+
+```java
+public String issueCredential(
+    String credentialType,
+    Map<String, Object> subjectClaims,
+    Map<String, Object> holderJwk,
+    String didPublicKey
+) throws Exception
+```
+
+## 1.11. DID signature refinement
+
+Converts a CompactSigner signature to the IEEE P1363 raw `R || S` representation using a DID verification-method public key.
+
+```java
+public static byte[] refineSignatureAdvanced(
+    byte[] signature,
+    byte[] toBeSignedHash,
+    String didPublicKey
+) throws Exception
+```
+
+## 1.12. Low-level generateMdoc overloads
+
+These advanced APIs accept an already encoded DeviceKeyInfo and select CompactSigner with X.509, CompactSigner with DID, or direct PrivateKey signing.
+
+```java
+public String generateMdoc(Map<String, Object> claims, CBORObject deviceKeyInfo,
+    CompactSigner compactSigner, String issuerKid, List<String> issuerX5cChain,
+    String credentialType, String keyId) throws Exception
+
+public String generateMdoc(Map<String, Object> claims, CBORObject deviceKeyInfo,
+    CompactSigner compactSigner, String issuerKid, String didPublicKey,
+    String credentialType, String keyId) throws Exception
+
+public String generateMdoc(Map<String, Object> claims, CBORObject deviceKeyInfo,
+    PrivateKey issuerPrivateKey, List<String> issuerX5cChain,
+    String credentialType) throws Exception
+```
+
+## 1.13. Holder X.509 issuance status
+
+The following public overload is reserved but currently throws `MdocException`; Holder X.509-based DeviceKeyInfo issuance is not implemented.
+
+```java
+public String issueCredential(String credentialType, Map<String, Object> subjectClaims,
+    List<String> holderX5cChain) throws MdocException
+```
+
+## 1.14. Signed MSO extensions
+
+All PublicKey and JWK issuance paths provide an overload whose last parameter is
+`Map<String, Object> msoExtensions`. Each entry is encoded directly into the
+Mobile Security Object and is therefore covered by IssuerAuth. Existing
+overloads remain compatible and use an empty extension map.
+
+```java
+Map<String, Object> statusList = Map.of(
+    "idx", 42,
+    "uri", "https://issuer.example.com/status-lists/1");
+
+String credential = issuer.issueCredential(
+    credentialType,
+    subjectClaims,
+    holderJwk,
+    didPublicKey,
+    Map.of("status", Map.of("status_list", statusList))
+);
+```
+
+Extension names must be non-empty and cannot replace reserved MSO fields such
+as `version`, `digestAlgorithm`, `valueDigests`, `deviceKeyInfo`, `docType`, or
+`validityInfo`. A non-null map is required.
 
 # 2. OID4VP API List
 
@@ -1103,6 +1208,167 @@ String familyName = claimsSet.getStringClaim("eu.europa.ec.eudi.pid.1", "family_
 boolean hasBirthDate = claimsSet.hasClaim("eu.europa.ec.eudi.pid.1", "birth_date");
 ```
 
+## 3.11. verify (String, String, String, String, byte[])
+
+### Class Name
+`MDocVerifier`
+
+### Function Name
+`verify`
+
+### Function Description
+`Verifies an mDoc DeviceResponse with DeviceAuth bound to the Verifier's response encryption key. Performs the same checks as verify (String, String, String, String), and places jwkThumbprint in OpenID4VPHandoverInfo [client_id, nonce, jwk_thumbprint, response_uri] when building the SessionTranscript. Use this overload when the Authorization Response was encrypted; a wallet computes the handover with the thumbprint, so omitting it makes DeviceAuth fail.`
+
+### Input Parameters
+| Parameter | Type | Description | **M/O** | **Notes** |
+|-----------|------|-------------|---------|-----------|
+| mdocBase64 | String | Base64URL-encoded mDoc DeviceResponse | **M** | Must not be null or empty |
+| clientId | String | The verifier's client identifier | **O** | null skips DeviceAuth (unless requireDeviceAuth is set) |
+| nonce | String | Random nonce for session binding | **O** | null skips DeviceAuth |
+| responseUri | String | The verifier's response URI | **O** | null skips DeviceAuth |
+| jwkThumbprint | byte[] | SHA-256 JWK Thumbprint (RFC 7638) of the Verifier's public encryption key | **O** | null for a plaintext response (same as verify (String, String, String, String)) |
+
+### Output Parameters
+| Type | Description | **M/O** | **Notes** |
+|------|-------------|---------|-----------|
+| MDocClaimsSet | Verified claims result with namespace-based access | **M** | - |
+
+### Function Declaration
+```java
+public MDocClaimsSet verify(String mdocBase64, String clientId, String nonce, String responseUri, byte[] jwkThumbprint) throws MdocException
+```
+
+### Function Usage
+```java
+// SHA-256 JWK Thumbprint (RFC 7638) of the encryption public key sent in the request
+byte[] jwkThumbprint = ...;
+
+MDocVerifier verifier = new MDocVerifier(trustedRoots)
+    .requireDeviceAuth(true);
+
+MDocVerifier.MDocClaimsSet claimsSet = verifier.verify(
+    vpToken,
+    "https://verifier.example.com",
+    "random-nonce-value",
+    "https://verifier.example.com/response",
+    jwkThumbprint
+);
+```
+
+## 3.12. verifyWithIssuerPublicKey (String, String)
+
+### Class Name
+`MDocVerifier`
+
+### Function Name
+`verifyWithIssuerPublicKey`
+
+### Function Description
+`Verifies a DID-native (kid-based) mso_mdoc against an issuer public key supplied by the caller. No x5chain is required. Performs IssuerAuth COSE_Sign1 signature verification and IssuerSignedItem digest verification. Certificate chain validation and DeviceAuth are not performed; verify holder binding separately with verifyDeviceAuthOnly. The caller resolves the issuer key, typically from the DID Document identified by extractIssuerKid.`
+
+### Input Parameters
+| Parameter | Type | Description | **M/O** | **Notes** |
+|-----------|------|-------------|---------|-----------|
+| mdocBase64 | String | Base64URL-encoded mDoc DeviceResponse | **M** | Must not be null or empty |
+| issuerPublicKeyBase64 | String | Issuer EC P-256 public key point | **M** | Base64 or Base64URL, compressed or uncompressed |
+
+### Output Parameters
+| Type | Description | **M/O** | **Notes** |
+|------|-------------|---------|-----------|
+| MDocClaimsSet | Verified claims result with namespace-based access | **M** | - |
+
+### Function Declaration
+```java
+public MDocClaimsSet verifyWithIssuerPublicKey(String mdocBase64, String issuerPublicKeyBase64) throws MdocException
+```
+
+### Function Usage
+```java
+String kid = MDocParser.extractIssuerKid(vpToken); // e.g. did:omn:issuer?versionId=1#assert
+String issuerPublicKey = ...; // resolve the key referenced by kid from the issuer's DID Document
+
+MDocVerifier verifier = new MDocVerifier();
+MDocVerifier.MDocClaimsSet claimsSet = verifier.verifyWithIssuerPublicKey(vpToken, issuerPublicKey);
+
+verifier.verifyDeviceAuthOnly(vpToken, clientId, nonce, responseUri);
+```
+
+## 3.13. verifyDeviceAuthOnly (String, String, String, String)
+
+### Class Name
+`MDocVerifier`
+
+### Function Name
+`verifyDeviceAuthOnly`
+
+### Function Description
+`Verifies only the DeviceAuth (holder binding) of an mDoc DeviceResponse, with no x5chain requirement. The DeviceAuth signature is checked with the deviceKey in the MSO against the OID4VP SessionTranscript. Use it together with verifyWithIssuerPublicKey for DID-native mso_mdoc, where verify cannot be used because it requires an x5chain. Calling this method enables requireDeviceAuth on the verifier instance, so a missing deviceSigned, deviceAuth or deviceSignature is an error.`
+
+### Input Parameters
+| Parameter | Type | Description | **M/O** | **Notes** |
+|-----------|------|-------------|---------|-----------|
+| mdocBase64 | String | Base64URL-encoded mDoc DeviceResponse | **M** | Must not be null or empty |
+| clientId | String | The verifier's client identifier | **M** | SessionTranscript input |
+| nonce | String | Random nonce for session binding | **M** | SessionTranscript input |
+| responseUri | String | The verifier's response URI | **M** | SessionTranscript input |
+
+### Output Parameters
+| Type | Description | **M/O** | **Notes** |
+|------|-------------|---------|-----------|
+| void | - | - | Throws MdocException if DeviceAuth verification fails |
+
+### Function Declaration
+```java
+public void verifyDeviceAuthOnly(String mdocBase64, String clientId, String nonce, String responseUri) throws MdocException
+```
+
+### Function Usage
+```java
+MDocVerifier verifier = new MDocVerifier();
+verifier.verifyDeviceAuthOnly(
+    vpToken,
+    "https://verifier.example.com",
+    "random-nonce-value",
+    "https://verifier.example.com/response"
+);
+```
+
+## 3.14. verifyDeviceAuthOnly (String, String, String, String, byte[])
+
+### Class Name
+`MDocVerifier`
+
+### Function Name
+`verifyDeviceAuthOnly`
+
+### Function Description
+`Same as verifyDeviceAuthOnly (String, String, String, String), with the SessionTranscript bound to the Verifier's response encryption key through jwkThumbprint. Use this overload when the Authorization Response was encrypted.`
+
+### Input Parameters
+| Parameter | Type | Description | **M/O** | **Notes** |
+|-----------|------|-------------|---------|-----------|
+| mdocBase64 | String | Base64URL-encoded mDoc DeviceResponse | **M** | Must not be null or empty |
+| clientId | String | The verifier's client identifier | **M** | SessionTranscript input |
+| nonce | String | Random nonce for session binding | **M** | SessionTranscript input |
+| responseUri | String | The verifier's response URI | **M** | SessionTranscript input |
+| jwkThumbprint | byte[] | SHA-256 JWK Thumbprint (RFC 7638) of the Verifier's public encryption key | **O** | null for a plaintext response |
+
+### Output Parameters
+| Type | Description | **M/O** | **Notes** |
+|------|-------------|---------|-----------|
+| void | - | - | Throws MdocException if DeviceAuth verification fails |
+
+### Function Declaration
+```java
+public void verifyDeviceAuthOnly(String mdocBase64, String clientId, String nonce, String responseUri, byte[] jwkThumbprint) throws MdocException
+```
+
+### Function Usage
+```java
+MDocVerifier verifier = new MDocVerifier();
+verifier.verifyDeviceAuthOnly(vpToken, clientId, nonce, responseUri, jwkThumbprint);
+```
+
 # 4. Parser API List
 
 ## 4.1. decodeBase64
@@ -1204,6 +1470,8 @@ String docType = document.get("docType").AsString();
 
 ## 4.4. extractIssuerAuth
 
+> **Internal API:** Sections 4.4, 4.6, 4.7, and 4.8 describe package-private helpers used by the verifier. Applications outside `org.omnione.did.mdoc.core.oid4vp` cannot call them directly.
+
 ### Class Name
 `MDocParser`
 
@@ -1225,7 +1493,7 @@ String docType = document.get("docType").AsString();
 
 ### Function Declaration
 ```java
-public static CBORObject extractIssuerAuth(String mdocBase64) throws MdocException
+static CBORObject extractIssuerAuth(String mdocBase64) throws MdocException
 ```
 
 ### Function Usage
@@ -1293,7 +1561,7 @@ X509Certificate leafCert = (X509Certificate) cf.generateCertificate(
 
 ### Function Declaration
 ```java
-public static CBORObject extractMSO(CBORObject issuerAuth) throws MdocException
+static CBORObject extractMSO(CBORObject issuerAuth) throws MdocException
 ```
 
 ### Function Usage
@@ -1328,7 +1596,7 @@ String digestAlg = mso.get("digestAlgorithm").AsString();
 
 ### Function Declaration
 ```java
-public static CBORObject extractDeviceKey(CBORObject mso)
+static CBORObject extractDeviceKey(CBORObject mso)
 ```
 
 ### Function Usage
@@ -1367,7 +1635,7 @@ if (deviceKey != null) {
 
 ### Function Declaration
 ```java
-public static Object cborToJavaObject(CBORObject cbor)
+static Object cborToJavaObject(CBORObject cbor)
 ```
 
 ### Function Usage
@@ -1379,6 +1647,56 @@ if (javaValue instanceof String str) {
     System.out.println("String value: " + str);
 } else if (javaValue instanceof Integer num) {
     System.out.println("Integer value: " + num);
+}
+```
+
+## 4.9. isDeviceResponse
+
+Checks whether decoded CBOR bytes represent a DeviceResponse wrapper.
+
+```java
+public static boolean isDeviceResponse(byte[] decoded)
+```
+
+## 4.10. extractDeviceKeyBytes
+
+Extracts the encoded device public key from the MSO contained in an mDoc or DeviceResponse.
+
+```java
+public static byte[] extractDeviceKeyBytes(String mdocBase64) throws MdocException
+```
+
+## 4.11. extractIssuerKid
+
+### Class Name
+`MDocParser`
+
+### Function Name
+`extractIssuerKid`
+
+### Function Description
+`Extracts the issuer kid (COSE header label 4) from the IssuerAuth COSE_Sign1 of a DID-native mso_mdoc. Checks the unprotected header first, then the protected header. A kid in the unprotected header is not covered by the signature, so use it only to look up the issuer key and then verify the signature with verifyWithIssuerPublicKey.`
+
+### Input Parameters
+| Parameter | Type | Description | **M/O** | **Notes** |
+|-----------|------|-------------|---------|-----------|
+| mdocBase64 | String | Base64URL or Base64 encoded mDoc DeviceResponse | **M** | - |
+
+### Output Parameters
+| Type | Description | **M/O** | **Notes** |
+|------|-------------|---------|-----------|
+| String | Issuer kid (e.g. did:omn:issuer?versionId=1#assert) | **O** | null if absent or the mDoc cannot be parsed |
+
+### Function Declaration
+```java
+public static String extractIssuerKid(String mdocBase64)
+```
+
+### Function Usage
+```java
+String kid = MDocParser.extractIssuerKid(vpToken);
+if (kid != null) {
+    // DID-native mso_mdoc: resolve the issuer key from the DID Document and call verifyWithIssuerPublicKey
 }
 ```
 
