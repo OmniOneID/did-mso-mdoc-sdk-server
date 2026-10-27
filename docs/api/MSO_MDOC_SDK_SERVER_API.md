@@ -21,12 +21,13 @@ puppeteer:
 | -------------- | -------------------------- |
 | Subject        | MSO MDOC SDK Server API    |
 | Author         | OpenSource R&D Team          |
-| Date           | 2026-03-03                 |
+| Date           | 2026-06-19                 |
 | Version        | v3.0.0                     |
 
 | Version | Date       | Changes                  |
 | ------- | ---------- | ------------------------ |
 | v3.0.0  | 2026-03-03 | Initial version          |
+| v3.0.0  | 2026-06-19 | Added DID-based IssuerAuth APIs and synchronized parser visibility |
 
 <div style="page-break-after: always;"></div>
 
@@ -41,6 +42,12 @@ puppeteer:
   - [1.6. issueCredential (with PublicKey, PrivateKey)](#16-issuecredential-with-publickey-privatekey)
   - [1.7. issueCredential (with JWK)](#17-issuecredential-with-jwk)
   - [1.8. issueCredential (with JWK, PrivateKey)](#18-issuecredential-with-jwk-privatekey)
+  - [1.9. issueCredential (with PublicKey, DID public key)](#19-issuecredential-with-publickey-did-public-key)
+  - [1.10. issueCredential (with JWK, DID public key)](#110-issuecredential-with-jwk-did-public-key)
+  - [1.11. DID signature refinement](#111-did-signature-refinement)
+  - [1.12. Low-level generateMdoc overloads](#112-low-level-generatemdoc-overloads)
+  - [1.13. Holder X.509 issuance status](#113-holder-x509-issuance-status)
+  - [1.14. Signed MSO extensions](#114-signed-mso-extensions)
 - [2. OID4VP API List](#2-oid4vp-api-list)
   - [2.1. createVPToken (auto-resolve docType)](#21-createvptoken-auto-resolve-doctype)
   - [2.2. createVPToken (auto-resolve docType, selective disclosure)](#22-createvptoken-auto-resolve-doctype-selective-disclosure)
@@ -70,6 +77,8 @@ puppeteer:
   - [4.6. extractMSO](#46-extractmso)
   - [4.7. extractDeviceKey](#47-extractdevicekey)
   - [4.8. cborToJavaObject](#48-cbortojavaobject)
+  - [4.9. isDeviceResponse](#49-isdeviceresponse)
+  - [4.10. extractDeviceKeyBytes](#410-extractdevicekeybytes)
 - [5. Filter API List](#5-filter-api-list)
   - [5.1. filterNameSpaces](#51-filternamespaces)
 - [6. Interface List](#6-interface-list)
@@ -405,6 +414,96 @@ holderJwk.put("y", "base64url-encoded-y-coordinate");
 
 String issuerSignedBase64 = issuer.issueCredential("eu.europa.ec.eudi.pid.1", claims, holderJwk, true);
 ```
+
+## 1.9. issueCredential (with PublicKey, DID public key)
+
+Issues an mDoc whose IssuerAuth uses the COSE `kid` header rather than `x5chain`. This overload requires an issuer created with `CompactSigner`; `didPublicKey` is used to normalize the returned signature.
+
+```java
+public String issueCredential(
+    String credentialType,
+    Map<String, Object> subjectClaims,
+    PublicKey holderPublicKey,
+    String didPublicKey
+) throws Exception
+```
+
+## 1.10. issueCredential (with JWK, DID public key)
+
+Same DID-based IssuerAuth flow using the holder JWK as DeviceKeyInfo input.
+
+```java
+public String issueCredential(
+    String credentialType,
+    Map<String, Object> subjectClaims,
+    Map<String, Object> holderJwk,
+    String didPublicKey
+) throws Exception
+```
+
+## 1.11. DID signature refinement
+
+Converts a CompactSigner signature to the IEEE P1363 raw `R || S` representation using a DID verification-method public key.
+
+```java
+public static byte[] refineSignatureAdvanced(
+    byte[] signature,
+    byte[] toBeSignedHash,
+    String didPublicKey
+) throws Exception
+```
+
+## 1.12. Low-level generateMdoc overloads
+
+These advanced APIs accept an already encoded DeviceKeyInfo and select CompactSigner with X.509, CompactSigner with DID, or direct PrivateKey signing.
+
+```java
+public String generateMdoc(Map<String, Object> claims, CBORObject deviceKeyInfo,
+    CompactSigner compactSigner, String issuerKid, List<String> issuerX5cChain,
+    String credentialType, String keyId) throws Exception
+
+public String generateMdoc(Map<String, Object> claims, CBORObject deviceKeyInfo,
+    CompactSigner compactSigner, String issuerKid, String didPublicKey,
+    String credentialType, String keyId) throws Exception
+
+public String generateMdoc(Map<String, Object> claims, CBORObject deviceKeyInfo,
+    PrivateKey issuerPrivateKey, List<String> issuerX5cChain,
+    String credentialType) throws Exception
+```
+
+## 1.13. Holder X.509 issuance status
+
+The following public overload is reserved but currently throws `MdocException`; Holder X.509-based DeviceKeyInfo issuance is not implemented.
+
+```java
+public String issueCredential(String credentialType, Map<String, Object> subjectClaims,
+    List<String> holderX5cChain) throws MdocException
+```
+
+## 1.14. Signed MSO extensions
+
+All PublicKey and JWK issuance paths provide an overload whose last parameter is
+`Map<String, Object> msoExtensions`. Each entry is encoded directly into the
+Mobile Security Object and is therefore covered by IssuerAuth. Existing
+overloads remain compatible and use an empty extension map.
+
+```java
+Map<String, Object> statusList = Map.of(
+    "idx", 42,
+    "uri", "https://issuer.example.com/status-lists/1");
+
+String credential = issuer.issueCredential(
+    credentialType,
+    subjectClaims,
+    holderJwk,
+    didPublicKey,
+    Map.of("status", Map.of("status_list", statusList))
+);
+```
+
+Extension names must be non-empty and cannot replace reserved MSO fields such
+as `version`, `digestAlgorithm`, `valueDigests`, `deviceKeyInfo`, `docType`, or
+`validityInfo`. A non-null map is required.
 
 # 2. OID4VP API List
 
@@ -1204,6 +1303,8 @@ String docType = document.get("docType").AsString();
 
 ## 4.4. extractIssuerAuth
 
+> **Internal API:** Sections 4.4, 4.6, 4.7, and 4.8 describe package-private helpers used by the verifier. Applications outside `org.omnione.did.mdoc.core.oid4vp` cannot call them directly.
+
 ### Class Name
 `MDocParser`
 
@@ -1225,7 +1326,7 @@ String docType = document.get("docType").AsString();
 
 ### Function Declaration
 ```java
-public static CBORObject extractIssuerAuth(String mdocBase64) throws MdocException
+static CBORObject extractIssuerAuth(String mdocBase64) throws MdocException
 ```
 
 ### Function Usage
@@ -1293,7 +1394,7 @@ X509Certificate leafCert = (X509Certificate) cf.generateCertificate(
 
 ### Function Declaration
 ```java
-public static CBORObject extractMSO(CBORObject issuerAuth) throws MdocException
+static CBORObject extractMSO(CBORObject issuerAuth) throws MdocException
 ```
 
 ### Function Usage
@@ -1328,7 +1429,7 @@ String digestAlg = mso.get("digestAlgorithm").AsString();
 
 ### Function Declaration
 ```java
-public static CBORObject extractDeviceKey(CBORObject mso)
+static CBORObject extractDeviceKey(CBORObject mso)
 ```
 
 ### Function Usage
@@ -1367,7 +1468,7 @@ if (deviceKey != null) {
 
 ### Function Declaration
 ```java
-public static Object cborToJavaObject(CBORObject cbor)
+static Object cborToJavaObject(CBORObject cbor)
 ```
 
 ### Function Usage
@@ -1380,6 +1481,22 @@ if (javaValue instanceof String str) {
 } else if (javaValue instanceof Integer num) {
     System.out.println("Integer value: " + num);
 }
+```
+
+## 4.9. isDeviceResponse
+
+Checks whether decoded CBOR bytes represent a DeviceResponse wrapper.
+
+```java
+public static boolean isDeviceResponse(byte[] decoded)
+```
+
+## 4.10. extractDeviceKeyBytes
+
+Extracts the encoded device public key from the MSO contained in an mDoc or DeviceResponse.
+
+```java
+public static byte[] extractDeviceKeyBytes(String mdocBase64) throws MdocException
 ```
 
 # 5. Filter API List

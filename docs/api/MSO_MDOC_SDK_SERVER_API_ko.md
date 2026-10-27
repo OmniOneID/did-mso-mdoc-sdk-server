@@ -21,12 +21,13 @@ puppeteer:
 |------|------|
 | 주제 | MSO MDOC SDK Server API |
 | 작성 | 오픈소스개발팀 |
-| 일자 | 2026-03-03 |
+| 일자 | 2026-06-19 |
 | 버전 | v3.0.0 |
 
 | 버전 | 일자 | 변경 내용 |
 |------|------|-----------|
 | v3.0.0 | 2026-03-03 | 초안 작성 |
+| v3.0.0 | 2026-06-19 | DID 기반 IssuerAuth API 추가 및 Parser 접근 수준 동기화 |
 
 <br>
 
@@ -41,6 +42,12 @@ puppeteer:
   - [1.6. issueCredential (PublicKey, PrivateKey)](#16-issuecredential-publickey-privatekey)
   - [1.7. issueCredential (JWK)](#17-issuecredential-jwk)
   - [1.8. issueCredential (JWK, PrivateKey)](#18-issuecredential-jwk-privatekey)
+  - [1.9. issueCredential (PublicKey, DID Public Key)](#19-issuecredential-publickey-did-public-key)
+  - [1.10. issueCredential (JWK, DID Public Key)](#110-issuecredential-jwk-did-public-key)
+  - [1.11. DID Signature 보정](#111-did-signature-보정)
+  - [1.12. Low-level generateMdoc Overload](#112-low-level-generatemdoc-overload)
+  - [1.13. Holder X.509 발급 지원 상태](#113-holder-x509-발급-지원-상태)
+  - [1.14. 서명된 MSO 확장 필드](#114-서명된-mso-확장-필드)
 - [2. OID4VPHandler](#2-oid4vphandler)
   - [2.1. createVPToken (docType 자동 결정)](#21-createvptoken-doctype-자동-결정)
   - [2.2. createVPToken (docType 자동 결정, Selective Disclosure)](#22-createvptoken-doctype-자동-결정-selective-disclosure)
@@ -70,6 +77,8 @@ puppeteer:
   - [4.6. extractMSO](#46-extractmso)
   - [4.7. extractDeviceKey](#47-extractdevicekey)
   - [4.8. cborToJavaObject](#48-cbortojavaobject)
+  - [4.9. isDeviceResponse](#49-isdeviceresponse)
+  - [4.10. extractDeviceKeyBytes](#410-extractdevicekeybytes)
 - [5. IssuerSignedItemFilter](#5-issuersigneditemfilter)
   - [5.1. filterNameSpaces](#51-filternamespaces)
 - [인터페이스 목록](#인터페이스-목록)
@@ -451,6 +460,96 @@ String issuerSignedBase64 = issuer.issueCredential(
 ```
 
 <br>
+
+### 1.9. issueCredential (PublicKey, DID Public Key)
+
+`x5chain` 대신 COSE `kid` Header를 사용하는 IssuerAuth로 mDoc을 발급합니다. `CompactSigner`로 생성한 Issuer가 필요하며 `didPublicKey`는 반환된 서명을 정규화하는 데 사용됩니다.
+
+```java
+public String issueCredential(
+    String credentialType,
+    Map<String, Object> subjectClaims,
+    PublicKey holderPublicKey,
+    String didPublicKey
+) throws Exception
+```
+
+### 1.10. issueCredential (JWK, DID Public Key)
+
+Holder JWK를 DeviceKeyInfo 입력으로 사용하는 DID 기반 IssuerAuth 발급 API입니다.
+
+```java
+public String issueCredential(
+    String credentialType,
+    Map<String, Object> subjectClaims,
+    Map<String, Object> holderJwk,
+    String didPublicKey
+) throws Exception
+```
+
+### 1.11. DID Signature 보정
+
+DID Verification Method Public Key를 사용하여 CompactSigner 서명을 IEEE P1363 raw `R || S` 형식으로 변환합니다.
+
+```java
+public static byte[] refineSignatureAdvanced(
+    byte[] signature,
+    byte[] toBeSignedHash,
+    String didPublicKey
+) throws Exception
+```
+
+### 1.12. Low-level generateMdoc Overload
+
+이미 Encode된 DeviceKeyInfo를 받아 CompactSigner+X.509, CompactSigner+DID 또는 PrivateKey 서명 방식을 선택하는 고급 API입니다.
+
+```java
+public String generateMdoc(Map<String, Object> claims, CBORObject deviceKeyInfo,
+    CompactSigner compactSigner, String issuerKid, List<String> issuerX5cChain,
+    String credentialType, String keyId) throws Exception
+
+public String generateMdoc(Map<String, Object> claims, CBORObject deviceKeyInfo,
+    CompactSigner compactSigner, String issuerKid, String didPublicKey,
+    String credentialType, String keyId) throws Exception
+
+public String generateMdoc(Map<String, Object> claims, CBORObject deviceKeyInfo,
+    PrivateKey issuerPrivateKey, List<String> issuerX5cChain,
+    String credentialType) throws Exception
+```
+
+### 1.13. Holder X.509 발급 지원 상태
+
+다음 public overload는 예약돼 있지만 현재 `MdocException`을 발생시킵니다. Holder X.509 기반 DeviceKeyInfo 발급은 아직 구현되지 않았습니다.
+
+```java
+public String issueCredential(String credentialType, Map<String, Object> subjectClaims,
+    List<String> holderX5cChain) throws MdocException
+```
+
+### 1.14. 서명된 MSO 확장 필드
+
+PublicKey 및 JWK 기반 발급 API에는 마지막 파라미터로
+`Map<String, Object> msoExtensions`를 받는 오버로드가 제공됩니다. 각
+항목은 Mobile Security Object에 직접 인코딩되므로 IssuerAuth 서명 범위에
+포함됩니다. 기존 오버로드는 호환성을 유지하며 빈 확장 Map을 사용합니다.
+
+```java
+Map<String, Object> statusList = Map.of(
+    "idx", 42,
+    "uri", "https://issuer.example.com/status-lists/1");
+
+String credential = issuer.issueCredential(
+    credentialType,
+    subjectClaims,
+    holderJwk,
+    didPublicKey,
+    Map.of("status", Map.of("status_list", statusList))
+);
+```
+
+확장 필드 이름은 비어 있을 수 없으며 `version`, `digestAlgorithm`,
+`valueDigests`, `deviceKeyInfo`, `docType`, `validityInfo` 등 표준 MSO
+필드를 덮어쓸 수 없습니다. 확장 Map은 `null`일 수 없습니다.
 
 ## 2. OID4VPHandler
 
@@ -1351,6 +1450,8 @@ String docType = document.get("docType").AsString();
 
 ### 4.4. extractIssuerAuth
 
+> **내부 API:** 4.4, 4.6, 4.7, 4.8절은 Verifier가 사용하는 package-private helper입니다. `org.omnione.did.mdoc.core.oid4vp` 패키지 외부 애플리케이션에서는 직접 호출할 수 없습니다.
+
 ### 클래스명
 `MDocParser`
 
@@ -1374,7 +1475,7 @@ String docType = document.get("docType").AsString();
 
 ### 함수 선언부
 ```java
-public static CBORObject extractIssuerAuth(String mdocBase64) throws MdocException
+static CBORObject extractIssuerAuth(String mdocBase64) throws MdocException
 ```
 
 ### 사용 예시
@@ -1456,7 +1557,7 @@ if (x5chain != null && !x5chain.isEmpty()) {
 
 ### 함수 선언부
 ```java
-public static CBORObject extractMSO(CBORObject issuerAuth) throws MdocException
+static CBORObject extractMSO(CBORObject issuerAuth) throws MdocException
 ```
 
 ### 사용 예시
@@ -1495,7 +1596,7 @@ String digestAlgorithm = mso.get("digestAlgorithm").AsString();
 
 ### 함수 선언부
 ```java
-public static CBORObject extractDeviceKey(CBORObject mso)
+static CBORObject extractDeviceKey(CBORObject mso)
 ```
 
 ### 사용 예시
@@ -1538,7 +1639,7 @@ if (deviceKey != null) {
 
 ### 함수 선언부
 ```java
-public static Object cborToJavaObject(CBORObject cbor)
+static Object cborToJavaObject(CBORObject cbor)
 ```
 
 ### 사용 예시
@@ -1556,6 +1657,22 @@ if (javaValue instanceof String) {
 ```
 
 <br>
+
+### 4.9. isDeviceResponse
+
+Decode된 CBOR byte가 DeviceResponse Wrapper인지 확인합니다.
+
+```java
+public static boolean isDeviceResponse(byte[] decoded)
+```
+
+### 4.10. extractDeviceKeyBytes
+
+mDoc 또는 DeviceResponse의 MSO에서 Encode된 Device Public Key를 추출합니다.
+
+```java
+public static byte[] extractDeviceKeyBytes(String mdocBase64) throws MdocException
+```
 
 ## 5. IssuerSignedItemFilter
 
