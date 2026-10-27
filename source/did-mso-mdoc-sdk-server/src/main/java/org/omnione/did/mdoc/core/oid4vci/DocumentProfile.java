@@ -17,7 +17,6 @@
 package org.omnione.did.mdoc.core.oid4vci;
 
 import org.omnione.did.mdoc.constant.MdocConstants;
-import org.omnione.did.mdoc.exception.MdocException;
 
 record DocumentProfile(String docType, String namespace) {
 
@@ -33,6 +32,8 @@ record DocumentProfile(String docType, String namespace) {
           MdocConstants.Namespace.ISO_18013_5_1);
     }
 
-    throw new MdocException("Unsupported credential type: " + credentialType);
+    // Custom mdoc profiles conventionally use the configured doctype as their namespace.
+    // Keep the explicit mappings above for standard profiles whose namespace differs.
+    return new DocumentProfile(credentialType, credentialType);
   }
 }

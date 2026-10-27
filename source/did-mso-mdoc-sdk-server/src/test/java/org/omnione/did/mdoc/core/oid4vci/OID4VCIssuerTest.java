@@ -40,13 +40,26 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 class OID4VCIssuerTest {
 
   @Test
-  void unsupportedCredentialTypeFailsFast() throws Exception {
+  void customCredentialTypeIsUsedAsDocTypeAndNamespace() throws Exception {
     KeyPair issuerKeyPair = generateKeyPair();
     KeyPair holderKeyPair = generateKeyPair();
     OID4VCIssuer issuer = new OID4VCIssuer(issuerKeyPair.getPrivate(), "did:omn:issuer");
+    String customType = "org.omnione.pid.1";
 
-    assertThrows(MdocException.class, () -> issuer.issueCredential("unsupported",
-        new LinkedHashMap<>(), holderKeyPair.getPublic(), true));
+    String encoded = issuer.issueCredential(customType,
+        new LinkedHashMap<>(), holderKeyPair.getPublic(), true);
+
+    CBORObject issuerSigned = CBORObject.DecodeFromBytes(
+        Base64.getUrlDecoder().decode(encoded));
+    CBORObject issuerAuth = issuerSigned.get(MdocConstants.IssuerSigned.ISSUER_AUTH);
+    Sign1Message signed = (Sign1Message) Message.DecodeFromBytes(
+        issuerAuth.EncodeToBytes(), MessageTag.Sign1);
+    CBORObject taggedMso = CBORObject.DecodeFromBytes(signed.GetContent());
+    CBORObject mso = CBORObject.DecodeFromBytes(taggedMso.GetByteString());
+
+    assertEquals(customType, mso.get(MdocConstants.Mso.DOC_TYPE).AsString());
+    assertTrue(issuerSigned.get(MdocConstants.IssuerSigned.NAME_SPACES)
+        .ContainsKey(customType));
   }
 
   @Test
