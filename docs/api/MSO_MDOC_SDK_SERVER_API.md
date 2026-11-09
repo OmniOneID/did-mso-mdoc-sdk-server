@@ -21,7 +21,7 @@ puppeteer:
 | -------------- | -------------------------- |
 | Subject        | MSO MDOC SDK Server API    |
 | Author         | OpenSource R&D Team          |
-| Date           | 2026-10-27                 |
+| Date           | 2026-11-09                 |
 | Version        | v3.0.0                     |
 
 | Version | Date       | Changes                  |
@@ -29,6 +29,7 @@ puppeteer:
 | v3.0.0  | 2026-03-03 | Initial version          |
 | v3.0.0  | 2026-06-19 | Added DID-based IssuerAuth APIs and synchronized parser visibility |
 | v3.0.0  | 2026-10-27 | Added DID-native verification APIs and JWK thumbprint binding for encrypted responses |
+| v3.0.0  | 2026-11-09 | Documented all public APIs and corrected signatures |
 
 <div style="page-break-after: always;"></div>
 
@@ -49,6 +50,8 @@ puppeteer:
   - [1.12. Low-level generateMdoc overloads](#112-low-level-generatemdoc-overloads)
   - [1.13. Holder X.509 issuance status](#113-holder-x509-issuance-status)
   - [1.14. Signed MSO extensions](#114-signed-mso-extensions)
+  - [1.15. verifySignature (deprecated)](#115-verifysignature-deprecated)
+  - [1.16. validateElement](#116-validateelement)
 - [2. OID4VP API List](#2-oid4vp-api-list)
   - [2.1. createVPToken (auto-resolve docType)](#21-createvptoken-auto-resolve-doctype)
   - [2.2. createVPToken (auto-resolve docType, selective disclosure)](#22-createvptoken-auto-resolve-doctype-selective-disclosure)
@@ -58,6 +61,8 @@ puppeteer:
   - [2.6. createVPToken (explicit docType, selective disclosure)](#26-createvptoken-explicit-doctype-selective-disclosure)
   - [2.7. createVPToken (explicit docType, with DeviceAuth)](#27-createvptoken-explicit-doctype-with-deviceauth)
   - [2.8. createVPToken (explicit docType, selective + DeviceAuth)](#28-createvptoken-explicit-doctype-selective--deviceauth)
+  - [2.9. createVPTokenWithDcqlId (auto-resolve docType, deprecated)](#29-createvptokenwithdcqlid-auto-resolve-doctype-deprecated)
+  - [2.10. createVPTokenWithDcqlId (explicit docType, deprecated)](#210-createvptokenwithdcqlid-explicit-doctype-deprecated)
 - [3. Verification API List](#3-verification-api-list)
   - [3.1. MDocVerifier Constructor ()](#31-mdocverifier-constructor-)
   - [3.2. MDocVerifier Constructor (List)](#32-mdocverifier-constructor-list)
@@ -93,6 +98,9 @@ puppeteer:
   - [7.1. IssuerSignedDocument](#71-issuersigneddocument)
   - [7.2. DeviceSignedDocument](#72-devicesigneddocument)
   - [7.3. MDocClaimsSet](#73-mdocclaimsset)
+- [8. Auxiliary Utilities](#8-auxiliary-utilities)
+  - [8.1. KeyUtil](#81-keyutil)
+  - [8.2. CoseSignatureUtils](#82-cosesignatureutils)
 
 # 1. OID4VCI API List
 
@@ -105,7 +113,7 @@ puppeteer:
 `OID4VCIssuer`
 
 ### Function Description
-`Creates an OID4VCIssuer instance with a direct private key and DID-based KID. The issuer identifier is extracted from the KID by removing query and fragment components.`
+`Creates an OID4VCIssuer instance with a direct private key and DID-based KID. Use it with the PrivateKey issuance methods (1.6, 1.8). The KID is only validated: IssuerAuth produced by this instance carries neither x5chain nor kid, so the verifier must obtain the issuer public key by other means (see 3.12).`
 
 ### Input Parameters
 | Parameter | Type | Description | **M/O** | **Notes** |
@@ -140,7 +148,7 @@ OID4VCIssuer issuer = new OID4VCIssuer(issuerPrivateKey, issuerKid);
 `OID4VCIssuer`
 
 ### Function Description
-`Creates an OID4VCIssuer instance with a direct private key and X.509 certificate chain. The certificate chain is embedded in the COSE_Sign1 unprotected header as x5chain (label 33).`
+`Creates an OID4VCIssuer instance with a direct private key and X.509 certificate chain. The certificate chain is embedded in the COSE_Sign1 unprotected header as x5chain (label 33). Use it with the PrivateKey issuance methods (1.6, 1.8). The issuer value is validated but not written into the credential.`
 
 ### Input Parameters
 | Parameter | Type | Description | **M/O** | **Notes** |
@@ -177,14 +185,14 @@ OID4VCIssuer oid4vcIssuer = new OID4VCIssuer(issuerPrivateKey, issuer, x5cChain)
 `OID4VCIssuer`
 
 ### Function Description
-`Creates an OID4VCIssuer instance with a wallet-based CompactSigner and DID-based KID. The CompactSigner delegates signing to an external wallet or HSM. The key ID fragment is extracted from the issuerKid after the '#' separator.`
+`Creates an OID4VCIssuer instance with a wallet-based CompactSigner and DID-based KID. The CompactSigner delegates signing to an external wallet or HSM. The key ID fragment is extracted from the issuerKid after the '#' separator and passed to the CompactSigner; issuerKid itself is written to the COSE kid header. Use it with the DID-based issuance methods (1.9, 1.10). The X.509-based methods (1.5, 1.7) fail with this instance because it has no certificate chain.`
 
 ### Input Parameters
 | Parameter | Type | Description | **M/O** | **Notes** |
 |-----------|------|-------------|---------|-----------|
 | compactSigner | CompactSigner | Functional interface for wallet/HSM-based signing | **M** | Must not be null |
-| issuerKid | String | DID-based key identifier (e.g., "did:omn:issuer#key-1") | **M** | Must contain '#' separator |
-| keyAlgorithm | String | The key algorithm identifier (e.g., "ES256") | **M** | Must not be null or empty |
+| issuerKid | String | DID-based key identifier (e.g., "did:omn:issuer#key-1") | **M** | Must contain a non-empty '#' fragment |
+| keyAlgorithm | String | The key algorithm identifier (e.g., "ES256") | **M** | Must not be null or empty; IssuerAuth always uses ES256 (COSE alg -7) |
 
 ### Output Parameters
 | Type | Description | **M/O** | **Notes** |
@@ -214,15 +222,15 @@ OID4VCIssuer issuer = new OID4VCIssuer(walletSigner, issuerKid, keyAlgorithm);
 `OID4VCIssuer`
 
 ### Function Description
-`Creates an OID4VCIssuer instance with a wallet-based CompactSigner combined with X.509 certificate chain. This constructor supports both wallet/HSM signing delegation and X.509 PKI-based trust validation.`
+`Creates an OID4VCIssuer instance with a wallet-based CompactSigner combined with X.509 certificate chain. This constructor supports both wallet/HSM signing delegation and X.509 PKI-based trust validation. The chain is written to the x5chain header and its leaf certificate is used to normalize the signer output. Use it with the X.509-based issuance methods (1.5, 1.7).`
 
 ### Input Parameters
 | Parameter | Type | Description | **M/O** | **Notes** |
 |-----------|------|-------------|---------|-----------|
 | compactSigner | CompactSigner | Functional interface for wallet/HSM-based signing | **M** | Must not be null |
-| issuerKid | String | DID-based key identifier (e.g., "did:omn:issuer#key-1") | **M** | Must contain '#' separator |
-| keyAlgorithm | String | The key algorithm identifier (e.g., "ES256") | **M** | Must not be null or empty |
-| issuer | String | The issuer identifier | **M** | Must not be null or empty |
+| issuerKid | String | DID-based key identifier (e.g., "did:omn:issuer#key-1") | **M** | Must contain a non-empty '#' fragment, which is passed to the CompactSigner as keyId |
+| keyAlgorithm | String | The key algorithm identifier (e.g., "ES256") | **M** | Must not be null or empty; IssuerAuth always uses ES256 (COSE alg -7) |
+| issuer | String | The issuer identifier | **M** | Must not be null or empty; not written into the credential |
 | issuerX5cChain | List&lt;String&gt; | Base64-encoded X.509 certificate chain | **M** | Must not be null or empty |
 
 ### Output Parameters
@@ -255,14 +263,15 @@ OID4VCIssuer oid4vcIssuer = new OID4VCIssuer(walletSigner, issuerKid, keyAlgorit
 `issueCredential`
 
 ### Function Description
-`Issues an mDoc credential using the CompactSigner. The holder's EC public key is embedded in the MSO deviceKeyInfo. The credentialType determines the docType and namespace (e.g., "eu.europa.ec.eudi.pid.1" or "org.iso.18013.5.1.mDL"). Returns a Base64URL-encoded IssuerSigned CBOR structure.`
+`Issues an mDoc credential using the CompactSigner and the issuer X.509 chain. The instance must be created with the CompactSigner and X.509 constructor (1.4); other instances throw MdocException. The holder's EC public key is embedded in the MSO deviceKeyInfo. The credentialType determines the docType and namespace: "eu.europa.ec.eudi.pid.1" and "org.iso.18013.5.1.mDL" use the namespaces "eu.europa.ec.eudi.pid.1" and "org.iso.18013.5.1", and any other value is used as both docType and namespace. birth_date and expiry_date are tagged as full-date (tag 1004) and issue_date as tdate (tag 0). The MSO is valid for 365 days. Returns a Base64URL-encoded IssuerSigned CBOR structure. The overload with msoExtensions adds signed MSO fields (see 1.14).`
 
 ### Input Parameters
 | Parameter | Type | Description | **M/O** | **Notes** |
 |-----------|------|-------------|---------|-----------|
 | credentialType | String | The document type identifier | **M** | e.g., "eu.europa.ec.eudi.pid.1" or "org.iso.18013.5.1.mDL" |
 | subjectClaims | Map&lt;String, Object&gt; | Key-value pairs of claims to include | **M** | Keys are elementIdentifiers |
-| holderPublicKey | PublicKey | The holder's EC public key | **M** | Cast to ECPublicKey internally |
+| holderPublicKey | PublicKey | The holder's EC public key | **M** | Must be an ECPublicKey |
+| msoExtensions | Map&lt;String, Object&gt; | Additional fields for the MSO | **O** | Only in the overload that declares it; must not be null (see 1.14) |
 
 ### Output Parameters
 | Type | Description | **M/O** | **Notes** |
@@ -272,11 +281,12 @@ OID4VCIssuer oid4vcIssuer = new OID4VCIssuer(walletSigner, issuerKid, keyAlgorit
 ### Function Declaration
 ```java
 public String issueCredential(String credentialType, Map<String, Object> subjectClaims, PublicKey holderPublicKey) throws Exception
+public String issueCredential(String credentialType, Map<String, Object> subjectClaims, PublicKey holderPublicKey, Map<String, Object> msoExtensions) throws Exception
 ```
 
 ### Function Usage
 ```java
-OID4VCIssuer issuer = new OID4VCIssuer(walletSigner, issuerKid, "ES256");
+OID4VCIssuer issuer = new OID4VCIssuer(walletSigner, issuerKid, "ES256", "did:omn:issuer", x5cChain);
 
 Map<String, Object> claims = new LinkedHashMap<>();
 claims.put("family_name", "DOE");
@@ -297,15 +307,16 @@ String issuerSignedBase64 = issuer.issueCredential("eu.europa.ec.eudi.pid.1", cl
 `issueCredential`
 
 ### Function Description
-`Issues an mDoc credential using the direct PrivateKey (not CompactSigner). The boolean parameter differentiates this overload. The holder's EC public key is embedded in the MSO deviceKeyInfo. Returns a Base64URL-encoded IssuerSigned CBOR structure.`
+`Issues an mDoc credential using the direct PrivateKey (not CompactSigner). The instance must be created with a PrivateKey constructor (1.1 or 1.2). The boolean parameter only selects this overload; its value is ignored. x5chain is written only when the instance has a certificate chain (1.2). The holder's EC public key is embedded in the MSO deviceKeyInfo. Returns a Base64URL-encoded IssuerSigned CBOR structure.`
 
 ### Input Parameters
 | Parameter | Type | Description | **M/O** | **Notes** |
 |-----------|------|-------------|---------|-----------|
 | credentialType | String | The document type identifier | **M** | e.g., "eu.europa.ec.eudi.pid.1" or "org.iso.18013.5.1.mDL" |
 | subjectClaims | Map&lt;String, Object&gt; | Key-value pairs of claims to include | **M** | Keys are elementIdentifiers |
-| holderPublicKey | PublicKey | The holder's EC public key | **M** | Cast to ECPublicKey internally |
-| isPrivateKey | boolean | Flag to select PrivateKey signing path | **M** | Set to true |
+| holderPublicKey | PublicKey | The holder's EC public key | **M** | Must be an ECPublicKey |
+| isPrivateKey | boolean | Flag to select PrivateKey signing path | **M** | Value is ignored |
+| msoExtensions | Map&lt;String, Object&gt; | Additional fields for the MSO | **O** | Only in the overload that declares it; must not be null (see 1.14) |
 
 ### Output Parameters
 | Type | Description | **M/O** | **Notes** |
@@ -315,6 +326,7 @@ String issuerSignedBase64 = issuer.issueCredential("eu.europa.ec.eudi.pid.1", cl
 ### Function Declaration
 ```java
 public String issueCredential(String credentialType, Map<String, Object> subjectClaims, PublicKey holderPublicKey, boolean isPrivateKey) throws Exception
+public String issueCredential(String credentialType, Map<String, Object> subjectClaims, PublicKey holderPublicKey, boolean isPrivateKey, Map<String, Object> msoExtensions) throws Exception
 ```
 
 ### Function Usage
@@ -339,14 +351,15 @@ String issuerSignedBase64 = issuer.issueCredential("eu.europa.ec.eudi.pid.1", cl
 `issueCredential`
 
 ### Function Description
-`Issues an mDoc credential using the CompactSigner with the holder's key provided as a JWK map. The JWK must contain "kty", "x", and "y" fields for EC keys. The JWK is converted to a COSE deviceKey and embedded in the MSO deviceKeyInfo. Returns a Base64URL-encoded IssuerSigned CBOR structure.`
+`Issues an mDoc credential using the CompactSigner and the issuer X.509 chain, with the holder's key provided as a JWK map. The instance must be created with the CompactSigner and X.509 constructor (1.4). The JWK must have "kty" = "EC" and Base64URL "x" and "y"; "crv" may be P-256 (default), P-384 or P-521. The JWK is converted to a COSE deviceKey and embedded in the MSO deviceKeyInfo. Returns a Base64URL-encoded IssuerSigned CBOR structure.`
 
 ### Input Parameters
 | Parameter | Type | Description | **M/O** | **Notes** |
 |-----------|------|-------------|---------|-----------|
 | credentialType | String | The document type identifier | **M** | e.g., "eu.europa.ec.eudi.pid.1" or "org.iso.18013.5.1.mDL" |
 | subjectClaims | Map&lt;String, Object&gt; | Key-value pairs of claims to include | **M** | Keys are elementIdentifiers |
-| holderJwk | Map&lt;String, Object&gt; | The holder's public key in JWK format | **M** | Must contain "kty" field |
+| holderJwk | Map&lt;String, Object&gt; | The holder's public key in JWK format | **M** | "kty" must be "EC"; "x" and "y" are required |
+| msoExtensions | Map&lt;String, Object&gt; | Additional fields for the MSO | **O** | Only in the overload that declares it; must not be null (see 1.14) |
 
 ### Output Parameters
 | Type | Description | **M/O** | **Notes** |
@@ -356,11 +369,12 @@ String issuerSignedBase64 = issuer.issueCredential("eu.europa.ec.eudi.pid.1", cl
 ### Function Declaration
 ```java
 public String issueCredential(String credentialType, Map<String, Object> subjectClaims, Map<String, Object> holderJwk) throws Exception
+public String issueCredential(String credentialType, Map<String, Object> subjectClaims, Map<String, Object> holderJwk, Map<String, Object> msoExtensions) throws Exception
 ```
 
 ### Function Usage
 ```java
-OID4VCIssuer issuer = new OID4VCIssuer(walletSigner, issuerKid, "ES256");
+OID4VCIssuer issuer = new OID4VCIssuer(walletSigner, issuerKid, "ES256", "did:omn:issuer", x5cChain);
 
 Map<String, Object> claims = new LinkedHashMap<>();
 claims.put("family_name", "DOE");
@@ -384,15 +398,16 @@ String issuerSignedBase64 = issuer.issueCredential("eu.europa.ec.eudi.pid.1", cl
 `issueCredential`
 
 ### Function Description
-`Issues an mDoc credential using the direct PrivateKey (not CompactSigner) with the holder's key provided as a JWK map. The boolean parameter differentiates this overload. Returns a Base64URL-encoded IssuerSigned CBOR structure.`
+`Issues an mDoc credential using the direct PrivateKey (not CompactSigner) with the holder's key provided as a JWK map. The instance must be created with a PrivateKey constructor (1.1 or 1.2). The boolean parameter only selects this overload; its value is ignored. The JWK rules are the same as in 1.7. Returns a Base64URL-encoded IssuerSigned CBOR structure.`
 
 ### Input Parameters
 | Parameter | Type | Description | **M/O** | **Notes** |
 |-----------|------|-------------|---------|-----------|
 | credentialType | String | The document type identifier | **M** | e.g., "eu.europa.ec.eudi.pid.1" or "org.iso.18013.5.1.mDL" |
 | subjectClaims | Map&lt;String, Object&gt; | Key-value pairs of claims to include | **M** | Keys are elementIdentifiers |
-| holderJwk | Map&lt;String, Object&gt; | The holder's public key in JWK format | **M** | Must contain "kty" field |
-| isPrivateKey | boolean | Flag to select PrivateKey signing path | **M** | Set to true |
+| holderJwk | Map&lt;String, Object&gt; | The holder's public key in JWK format | **M** | "kty" must be "EC"; "x" and "y" are required |
+| isPrivateKey | boolean | Flag to select PrivateKey signing path | **M** | Value is ignored |
+| msoExtensions | Map&lt;String, Object&gt; | Additional fields for the MSO | **O** | Only in the overload that declares it; must not be null (see 1.14) |
 
 ### Output Parameters
 | Type | Description | **M/O** | **Notes** |
@@ -402,6 +417,7 @@ String issuerSignedBase64 = issuer.issueCredential("eu.europa.ec.eudi.pid.1", cl
 ### Function Declaration
 ```java
 public String issueCredential(String credentialType, Map<String, Object> subjectClaims, Map<String, Object> holderJwk, boolean isPrivateKey) throws Exception
+public String issueCredential(String credentialType, Map<String, Object> subjectClaims, Map<String, Object> holderJwk, boolean isPrivateKey, Map<String, Object> msoExtensions) throws Exception
 ```
 
 ### Function Usage
@@ -423,67 +439,215 @@ String issuerSignedBase64 = issuer.issueCredential("eu.europa.ec.eudi.pid.1", cl
 
 ## 1.9. issueCredential (with PublicKey, DID public key)
 
-Issues an mDoc whose IssuerAuth uses the COSE `kid` header rather than `x5chain`. This overload requires an issuer created with `CompactSigner`; `didPublicKey` is used to normalize the returned signature.
+### Class Name
+`OID4VCIssuer`
 
+### Function Name
+`issueCredential`
+
+### Function Description
+`Issues an mDoc whose IssuerAuth uses the COSE kid header (label 4, set to the issuerKid of the instance) rather than x5chain. The instance must be created with the CompactSigner and KID constructor (1.3). didPublicKey is the issuer's DID verification-method public key and is used to normalize the signature returned by the CompactSigner (see 1.11). The holder's EC public key is embedded in the MSO deviceKeyInfo. Claims, namespace and validity are handled as in 1.5.`
+
+### Input Parameters
+| Parameter | Type | Description | **M/O** | **Notes** |
+|-----------|------|-------------|---------|-----------|
+| credentialType | String | The document type identifier | **M** | Mapped to docType and namespace as in 1.5 |
+| subjectClaims | Map&lt;String, Object&gt; | Key-value pairs of claims to include | **M** | Keys are elementIdentifiers |
+| holderPublicKey | PublicKey | The holder's EC public key | **M** | Must be an ECPublicKey |
+| didPublicKey | String | Issuer DID public key | **M** | Base64 or Base64URL; P-256 point (compressed or uncompressed) or X.509 SubjectPublicKeyInfo |
+| msoExtensions | Map&lt;String, Object&gt; | Additional fields for the MSO | **O** | Only in the overload that declares it; must not be null (see 1.14) |
+
+### Output Parameters
+| Type | Description | **M/O** | **Notes** |
+|------|-------------|---------|-----------|
+| String | Base64URL-encoded IssuerSigned CBOR | **M** | Without padding |
+
+### Function Declaration
 ```java
-public String issueCredential(
-    String credentialType,
-    Map<String, Object> subjectClaims,
-    PublicKey holderPublicKey,
-    String didPublicKey
-) throws Exception
+public String issueCredential(String credentialType, Map<String, Object> subjectClaims, PublicKey holderPublicKey, String didPublicKey) throws Exception
+public String issueCredential(String credentialType, Map<String, Object> subjectClaims, PublicKey holderPublicKey, String didPublicKey, Map<String, Object> msoExtensions) throws Exception
+```
+
+### Function Usage
+```java
+CompactSigner walletSigner = (keyId, hash) -> walletService.sign(keyId, hash);
+OID4VCIssuer issuer = new OID4VCIssuer(walletSigner, "did:omn:issuer?versionId=1#assert", "ES256");
+
+String issuerDidPublicKey = // issuer public key from the DID Document
+PublicKey holderPublicKey = // load holder EC public key
+
+String issuerSignedBase64 = issuer.issueCredential("eu.europa.ec.eudi.pid.1", claims, holderPublicKey, issuerDidPublicKey);
 ```
 
 ## 1.10. issueCredential (with JWK, DID public key)
 
-Same DID-based IssuerAuth flow using the holder JWK as DeviceKeyInfo input.
+### Class Name
+`OID4VCIssuer`
 
+### Function Name
+`issueCredential`
+
+### Function Description
+`Same DID-based IssuerAuth flow as 1.9, using the holder JWK as DeviceKeyInfo input. The instance must be created with constructor 1.3. The JWK rules are the same as in 1.7.`
+
+### Input Parameters
+| Parameter | Type | Description | **M/O** | **Notes** |
+|-----------|------|-------------|---------|-----------|
+| credentialType | String | The document type identifier | **M** | Mapped to docType and namespace as in 1.5 |
+| subjectClaims | Map&lt;String, Object&gt; | Key-value pairs of claims to include | **M** | Keys are elementIdentifiers |
+| holderJwk | Map&lt;String, Object&gt; | The holder's public key in JWK format | **M** | "kty" must be "EC"; "x" and "y" are required |
+| didPublicKey | String | Issuer DID public key | **M** | Base64 or Base64URL; P-256 point (compressed or uncompressed) or X.509 SubjectPublicKeyInfo |
+| msoExtensions | Map&lt;String, Object&gt; | Additional fields for the MSO | **O** | Only in the overload that declares it; must not be null (see 1.14) |
+
+### Output Parameters
+| Type | Description | **M/O** | **Notes** |
+|------|-------------|---------|-----------|
+| String | Base64URL-encoded IssuerSigned CBOR | **M** | Without padding |
+
+### Function Declaration
 ```java
-public String issueCredential(
-    String credentialType,
-    Map<String, Object> subjectClaims,
-    Map<String, Object> holderJwk,
-    String didPublicKey
-) throws Exception
+public String issueCredential(String credentialType, Map<String, Object> subjectClaims, Map<String, Object> holderJwk, String didPublicKey) throws Exception
+public String issueCredential(String credentialType, Map<String, Object> subjectClaims, Map<String, Object> holderJwk, String didPublicKey, Map<String, Object> msoExtensions) throws Exception
+```
+
+### Function Usage
+```java
+OID4VCIssuer issuer = new OID4VCIssuer(walletSigner, "did:omn:issuer?versionId=1#assert", "ES256");
+
+Map<String, Object> holderJwk = new LinkedHashMap<>();
+holderJwk.put("kty", "EC");
+holderJwk.put("crv", "P-256");
+holderJwk.put("x", "base64url-encoded-x-coordinate");
+holderJwk.put("y", "base64url-encoded-y-coordinate");
+
+String issuerSignedBase64 = issuer.issueCredential("eu.europa.ec.eudi.pid.1", claims, holderJwk, issuerDidPublicKey);
 ```
 
 ## 1.11. DID signature refinement
 
-Converts a CompactSigner signature to the IEEE P1363 raw `R || S` representation using a DID verification-method public key.
+### Class Name
+`OID4VCIssuer`
 
+### Function Name
+`refineSignatureAdvanced`
+
+### Function Description
+`Static helper that converts a CompactSigner signature to IEEE P1363 raw R||S (64 bytes) by checking candidates against the issuer DID public key. A 64-byte input is returned as is, or with R and S swapped when only the swapped form verifies. A 65-byte input is tried without its trailing or leading byte (recovery ID), in both R/S orders. An input longer than 65 bytes is converted from DER when it starts with 0x30, otherwise decoded as Base64 or Base64URL text and refined again. When no candidate verifies, the 64-byte form (or the input itself) is returned without error, so the result does not prove that the signature is valid.`
+
+### Input Parameters
+| Parameter | Type | Description | **M/O** | **Notes** |
+|-----------|------|-------------|---------|-----------|
+| sig | byte[] | Signature returned by the CompactSigner | **M** | null throws MdocException |
+| tbsHash | byte[] | SHA-256 hash that was signed | **M** | null throws MdocException |
+| publicKey | String | Issuer DID public key | **M** | Base64 or Base64URL; P-256 point or X.509 SubjectPublicKeyInfo. Invalid encoding throws IllegalArgumentException |
+
+### Output Parameters
+| Type | Description | **M/O** | **Notes** |
+|------|-------------|---------|-----------|
+| byte[] | Signature in raw R‖S form | **M** | Returned unchanged when no rule applies |
+
+### Function Declaration
 ```java
-public static byte[] refineSignatureAdvanced(
-    byte[] signature,
-    byte[] toBeSignedHash,
-    String didPublicKey
-) throws Exception
+public static byte[] refineSignatureAdvanced(byte[] sig, byte[] tbsHash, String publicKey) throws Exception
+```
+
+### Function Usage
+```java
+byte[] signerOutput = walletSigner.sign(keyId, tbsHash);
+byte[] rawSignature = OID4VCIssuer.refineSignatureAdvanced(signerOutput, tbsHash, issuerDidPublicKey);
 ```
 
 ## 1.12. Low-level generateMdoc overloads
 
-These advanced APIs accept an already encoded DeviceKeyInfo and select CompactSigner with X.509, CompactSigner with DID, or direct PrivateKey signing.
+### Class Name
+`OID4VCIssuer`
 
+### Function Name
+`generateMdoc`
+
+### Function Description
+`Low-level issuance that takes an already encoded DeviceKeyInfo CBOR map ({"deviceKey": COSE_Key}) and explicit signing inputs instead of the instance configuration. The overload selects the signing mode: CompactSigner with List<String> issuerX5cChain writes x5chain and normalizes the signature with the leaf certificate (issuerKid is not used); CompactSigner with String didPublicKey writes issuerKid as the COSE kid header and normalizes with didPublicKey; PrivateKey signs directly and writes x5chain only when issuerX5cChain is not empty. keyId is the key ID passed to the CompactSigner. The variants with msoExtensions add signed MSO fields (see 1.14).`
+
+### Input Parameters
+| Parameter | Type | Description | **M/O** | **Notes** |
+|-----------|------|-------------|---------|-----------|
+| claims | Map&lt;String, Object&gt; | Key-value pairs of claims to include | **M** | Keys are elementIdentifiers |
+| deviceKeyInfo | CBORObject | DeviceKeyInfo CBOR map containing "deviceKey" | **M** | Must not be null |
+| compactSigner | CompactSigner | Wallet/HSM signer | **M** | CompactSigner overloads only |
+| issuerKid | String | Issuer DID URL | **M** | Written as kid in the DID overload; ignored in the X.509 overload |
+| issuerX5cChain | List&lt;String&gt; | Issuer X.509 chain, Base64 DER, leaf first | **M** | Required in the CompactSigner X.509 overload; may be null or empty in the PrivateKey overload |
+| didPublicKey | String | Issuer DID public key | **M** | DID overload only |
+| issuerPrivateKey | PrivateKey | Issuer EC private key | **M** | PrivateKey overload only |
+| credentialType | String | The document type identifier | **M** | Mapped to docType and namespace as in 1.5 |
+| keyId | String | Key ID passed to the CompactSigner | **M** | CompactSigner overloads only |
+| msoExtensions | Map&lt;String, Object&gt; | Additional fields for the MSO | **O** | Only in the overloads that declare it |
+
+### Output Parameters
+| Type | Description | **M/O** | **Notes** |
+|------|-------------|---------|-----------|
+| String | Base64URL-encoded IssuerSigned CBOR | **M** | Without padding |
+
+### Function Declaration
 ```java
-public String generateMdoc(Map<String, Object> claims, CBORObject deviceKeyInfo,
-    CompactSigner compactSigner, String issuerKid, List<String> issuerX5cChain,
-    String credentialType, String keyId) throws Exception
+public String generateMdoc(Map<String, Object> claims, CBORObject deviceKeyInfo, CompactSigner compactSigner, String issuerKid, List<String> issuerX5cChain, String credentialType, String keyId) throws Exception
+public String generateMdoc(Map<String, Object> claims, CBORObject deviceKeyInfo, CompactSigner compactSigner, String issuerKid, List<String> issuerX5cChain, String credentialType, String keyId, Map<String, Object> msoExtensions) throws Exception
+public String generateMdoc(Map<String, Object> claims, CBORObject deviceKeyInfo, CompactSigner compactSigner, String issuerKid, String didPublicKey, String credentialType, String keyId) throws Exception
+public String generateMdoc(Map<String, Object> claims, CBORObject deviceKeyInfo, CompactSigner compactSigner, String issuerKid, String didPublicKey, String credentialType, String keyId, Map<String, Object> msoExtensions) throws Exception
+public String generateMdoc(Map<String, Object> claims, CBORObject deviceKeyInfo, PrivateKey issuerPrivateKey, List<String> issuerX5cChain, String credentialType) throws Exception
+public String generateMdoc(Map<String, Object> claims, CBORObject deviceKeyInfo, PrivateKey issuerPrivateKey, List<String> issuerX5cChain, String credentialType, Map<String, Object> msoExtensions) throws Exception
+```
 
-public String generateMdoc(Map<String, Object> claims, CBORObject deviceKeyInfo,
-    CompactSigner compactSigner, String issuerKid, String didPublicKey,
-    String credentialType, String keyId) throws Exception
+### Function Usage
+```java
+CBORObject deviceKeyInfo = CBORObject.NewMap();
+deviceKeyInfo.Add("deviceKey", holderCoseKey); // COSE_Key CBOR map of the holder key
 
-public String generateMdoc(Map<String, Object> claims, CBORObject deviceKeyInfo,
-    PrivateKey issuerPrivateKey, List<String> issuerX5cChain,
-    String credentialType) throws Exception
+String issuerSignedBase64 = issuer.generateMdoc(
+    claims,
+    deviceKeyInfo,
+    walletSigner,
+    "did:omn:issuer?versionId=1#assert",
+    issuerDidPublicKey,
+    "eu.europa.ec.eudi.pid.1",
+    "assert"
+);
 ```
 
 ## 1.13. Holder X.509 issuance status
 
-The following public overload is reserved but currently throws `MdocException`; Holder X.509-based DeviceKeyInfo issuance is not implemented.
+### Class Name
+`OID4VCIssuer`
 
+### Function Name
+`issueCredential`
+
+### Function Description
+`Reserved overload for Holder X.509-based DeviceKeyInfo. It is not implemented and always throws MdocException ("Holder X5C based issuance is not implemented").`
+
+### Input Parameters
+| Parameter | Type | Description | **M/O** | **Notes** |
+|-----------|------|-------------|---------|-----------|
+| credentialType | String | The document type identifier | **M** | Not used |
+| subjectClaims | Map&lt;String, Object&gt; | Key-value pairs of claims to include | **M** | Not used |
+| holderX5cChain | List&lt;String&gt; | Holder X.509 certificate chain | **M** | Not used |
+
+### Output Parameters
+| Type | Description | **M/O** | **Notes** |
+|------|-------------|---------|-----------|
+| String | Never returned | - | Always throws MdocException |
+
+### Function Declaration
 ```java
-public String issueCredential(String credentialType, Map<String, Object> subjectClaims,
-    List<String> holderX5cChain) throws MdocException
+public String issueCredential(String credentialType, Map<String, Object> subjectClaims, List<String> holderX5cChain) throws MdocException
+```
+
+### Function Usage
+```java
+try {
+    issuer.issueCredential("org.iso.18013.5.1.mDL", claims, holderX5cChain);
+} catch (MdocException e) {
+    // Holder X.509 based issuance is not supported; use a PublicKey or JWK overload
+}
 ```
 
 ## 1.14. Signed MSO extensions
@@ -511,6 +675,73 @@ Extension names must be non-empty and cannot replace reserved MSO fields such
 as `version`, `digestAlgorithm`, `valueDigests`, `deviceKeyInfo`, `docType`, or
 `validityInfo`. A non-null map is required.
 
+## 1.15. verifySignature (deprecated)
+
+### Class Name
+`OID4VCIssuer`
+
+### Function Name
+`verifySignature`
+
+### Function Description
+`Deprecated and kept only for binary compatibility. Verifies an IssuerAuth COSE_Sign1 with a fixed development public key embedded in the SDK, not with the issuer's key, so the result says nothing about the actual issuer. Returns false on a COSE error. Use the MDocVerifier APIs (chapter 3) instead.`
+
+### Input Parameters
+| Parameter | Type | Description | **M/O** | **Notes** |
+|-----------|------|-------------|---------|-----------|
+| issuerAuthBytes | byte[] | Encoded IssuerAuth COSE_Sign1 | **M** | - |
+
+### Output Parameters
+| Type | Description | **M/O** | **Notes** |
+|------|-------------|---------|-----------|
+| boolean | true if the signature verifies with the embedded development key | **M** | false on a COSE error |
+
+### Function Declaration
+```java
+@Deprecated
+public boolean verifySignature(byte[] issuerAuthBytes)
+```
+
+### Function Usage
+```java
+// Do not use verifySignature. Verify the credential with MDocVerifier instead.
+MDocVerifier.MDocClaimsSet claimsSet = MDocVerifier.verifyWithX5c(vpToken, trustedRoots);
+```
+
+## 1.16. validateElement
+
+### Class Name
+`MdlDataValidator`
+
+### Function Name
+`validateElement`
+
+### Function Description
+`Checks the type and format of one ISO/IEC 18013-5 mDL data element. OID4VCIssuer does not call it, so call it before issuance if needed. family_name, given_name, issuing_authority, document_number, administrative_number, birth_place and resident_address/city/state/postal_code must be Latin-1 strings of at most 150 characters. issuing_country, nationality and resident_country must be two upper-case letters. sex must be Integer 0, 1 or 2. eye_colour and hair_colour must be one of the ISO values. height, weight, age_in_years and age_birth_year must be a non-negative Integer (Long is rejected). age_over_NN must be Boolean. portrait, signature_usual_mark and biometric_template_face must be byte[]. birth_date must be YYYY-MM-DD; issue_date and expiry_date may be YYYY-MM-DD or YYYY-MM-DDThh:mm:ssZ; portrait_capture_date must be YYYY-MM-DDThh:mm:ssZ. family_name_national_character and given_name_national_character only need to be strings. Any other identifier returns true.`
+
+### Input Parameters
+| Parameter | Type | Description | **M/O** | **Notes** |
+|-----------|------|-------------|---------|-----------|
+| identifier | String | Data element identifier | **M** | null throws NullPointerException |
+| value | Object | Data element value | **M** | null returns false |
+
+### Output Parameters
+| Type | Description | **M/O** | **Notes** |
+|------|-------------|---------|-----------|
+| boolean | true if the value is valid or the identifier is not checked | **M** | - |
+
+### Function Declaration
+```java
+public static boolean validateElement(String identifier, Object value)
+```
+
+### Function Usage
+```java
+if (!MdlDataValidator.validateElement("birth_date", "1990-01-15")) {
+    throw new IllegalArgumentException("Invalid birth_date");
+}
+```
+
 # 2. OID4VP API List
 
 ## 2.1. createVPToken (auto-resolve docType)
@@ -522,7 +753,7 @@ as `version`, `digestAlgorithm`, `valueDigests`, `deviceKeyInfo`, `docType`, or
 `createVPToken`
 
 ### Function Description
-`Creates a VP Token containing all claims without DeviceAuth. The docType is automatically resolved from the first namespace in IssuerSigned (EUDI_PID_1 → eu.europa.ec.eudi.pid.1, ISO_18013_5_1 → org.iso.18013.5.1.mDL).`
+`Creates a VP Token containing all claims without DeviceAuth. The docType is automatically resolved from the first namespace in IssuerSigned (EUDI_PID_1 → eu.europa.ec.eudi.pid.1, ISO_18013_5_1 → org.iso.18013.5.1.mDL). Only these two namespaces are recognized; for any other docType use an explicit docType overload (2.5 to 2.8), otherwise MdocException is thrown. The input must be Base64URL; standard Base64 containing '+' or '/' fails with IllegalArgumentException.`
 
 ### Input Parameters
 | Parameter | Type | Description | **M/O** | **Notes** |
@@ -554,13 +785,13 @@ String vpToken = OID4VPHandler.createVPToken(issuerSignedBase64);
 `createVPToken`
 
 ### Function Description
-`Creates a VP Token with selective disclosure filtering. The docType is automatically resolved from the namespace. Only the claims specified in requestedClaims are included. An empty set means all elements in that namespace are included.`
+`Creates a VP Token with selective disclosure filtering. The docType is automatically resolved from the namespace. Only the claims specified in requestedClaims are included. An empty set means all elements in that namespace are included. Namespaces missing from requestedClaims are excluded, and a namespace with no matching element is dropped. null or an empty map includes all claims.`
 
 ### Input Parameters
 | Parameter | Type | Description | **M/O** | **Notes** |
 |-----------|------|-------------|---------|-----------|
 | issuerSignedBase64 | String | Base64URL-encoded IssuerSigned CBOR | **M** | Must not be null or empty |
-| requestedClaims | Map&lt;String, Set&lt;String&gt;&gt; | Namespace to elementIdentifier filter | **M** | Empty set includes all elements in namespace |
+| requestedClaims | Map&lt;String, Set&lt;String&gt;&gt; | Namespace to elementIdentifier filter | **O** | Empty set includes all elements in namespace; null includes all claims |
 
 ### Output Parameters
 | Type | Description | **M/O** | **Notes** |
@@ -591,7 +822,7 @@ String vpToken = OID4VPHandler.createVPToken(issuerSignedBase64, requestedClaims
 `createVPToken`
 
 ### Function Description
-`Creates a VP Token containing all claims with DeviceAuth (COSE_Sign1 deviceSignature). The docType is automatically resolved from the namespace. The DeviceAuth binds the presentation to the OID4VP session using clientId, nonce, and responseUri to construct the SessionTranscript per Appendix B.3.4.`
+`Creates a VP Token containing all claims with DeviceAuth (COSE_Sign1 deviceSignature). The docType is automatically resolved from the namespace. The DeviceAuth binds the presentation to the OID4VP session using clientId, nonce, and responseUri to construct the SessionTranscript per Appendix B.3.4. The holder-side SessionTranscript always uses jwk_thumbprint = null, so the verifier must check it as a plaintext response (jwkThumbprint = null). The signature algorithm follows the key size (P-256 → ES256, P-384 → ES384, larger → ES512). If any of holderPrivateKey, clientId, nonce or responseUri is null, the token is created with an empty deviceAuth and no error.`
 
 ### Input Parameters
 | Parameter | Type | Description | **M/O** | **Notes** |
@@ -643,9 +874,9 @@ String vpToken = OID4VPHandler.createVPToken(
 | issuerSignedBase64 | String | Base64URL-encoded IssuerSigned CBOR | **M** | Must not be null or empty |
 | requestedClaims | Map&lt;String, Set&lt;String&gt;&gt; | Namespace to elementIdentifier filter | **O** | null includes all claims |
 | holderPrivateKey | PrivateKey | The holder's EC private key for DeviceAuth signing | **O** | null skips DeviceAuth |
-| clientId | String | The verifier's client identifier | **O** | Required if holderPrivateKey is provided |
-| nonce | String | Random nonce for session binding | **O** | Required if holderPrivateKey is provided |
-| responseUri | String | The verifier's response URI | **O** | Required if holderPrivateKey is provided |
+| clientId | String | The verifier's client identifier | **O** | null omits DeviceAuth without error |
+| nonce | String | Random nonce for session binding | **O** | null omits DeviceAuth without error |
+| responseUri | String | The verifier's response URI | **O** | null omits DeviceAuth without error |
 
 ### Output Parameters
 | Type | Description | **M/O** | **Notes** |
@@ -724,7 +955,7 @@ String vpToken = OID4VPHandler.createVPToken(issuerSignedBase64, MdocConstants.D
 |-----------|------|-------------|---------|-----------|
 | issuerSignedBase64 | String | Base64URL-encoded IssuerSigned CBOR | **M** | Must not be null or empty |
 | docType | String | Document type identifier | **M** | e.g., MdocConstants.DocType.EUDI_PID_1 |
-| requestedClaims | Map&lt;String, Set&lt;String&gt;&gt; | Namespace to elementIdentifier filter | **M** | Empty set includes all elements in namespace |
+| requestedClaims | Map&lt;String, Set&lt;String&gt;&gt; | Namespace to elementIdentifier filter | **O** | Empty set includes all elements in namespace; null includes all claims |
 
 ### Output Parameters
 | Type | Description | **M/O** | **Notes** |
@@ -755,7 +986,7 @@ String vpToken = OID4VPHandler.createVPToken(issuerSignedBase64, MdocConstants.D
 `createVPToken`
 
 ### Function Description
-`Creates a VP Token containing all claims with DeviceAuth. The docType is explicitly provided by the caller.`
+`Creates a VP Token containing all claims with DeviceAuth. The docType is explicitly provided by the caller. DeviceAuth is built as in 2.3; if any of holderPrivateKey, clientId, nonce or responseUri is null, the token is created with an empty deviceAuth and no error.`
 
 ### Input Parameters
 | Parameter | Type | Description | **M/O** | **Notes** |
@@ -801,7 +1032,7 @@ String vpToken = OID4VPHandler.createVPToken(
 `createVPToken`
 
 ### Function Description
-`Creates a VP Token with both selective disclosure and DeviceAuth. The docType is explicitly provided. This is the primary method that all other createVPToken overloads delegate to.`
+`Creates a VP Token with both selective disclosure and DeviceAuth. The docType is explicitly provided. This is the primary method that all other createVPToken overloads delegate to. It decodes the Base64URL IssuerSigned, keeps issuerAuth, filters nameSpaces with IssuerSignedItemFilter (5.1), and returns a DeviceResponse {version: "1.0", documents: [{docType, issuerSigned, deviceSigned}], status: 0}. deviceSigned has an empty tag-24 nameSpaces map and a deviceAuth that contains deviceSignature only when holderPrivateKey, clientId, nonce and responseUri are all non-null (SessionTranscript as in 2.3). Throws MdocException when issuerSignedBase64 or docType is empty or issuerAuth is missing.`
 
 ### Input Parameters
 | Parameter | Type | Description | **M/O** | **Notes** |
@@ -810,9 +1041,9 @@ String vpToken = OID4VPHandler.createVPToken(
 | docType | String | Document type identifier | **M** | e.g., MdocConstants.DocType.EUDI_PID_1 |
 | requestedClaims | Map&lt;String, Set&lt;String&gt;&gt; | Namespace to elementIdentifier filter | **O** | null includes all claims |
 | holderPrivateKey | PrivateKey | The holder's EC private key for DeviceAuth signing | **O** | null skips DeviceAuth |
-| clientId | String | The verifier's client identifier | **O** | Required if holderPrivateKey is provided |
-| nonce | String | Random nonce for session binding | **O** | Required if holderPrivateKey is provided |
-| responseUri | String | The verifier's response URI | **O** | Required if holderPrivateKey is provided |
+| clientId | String | The verifier's client identifier | **O** | null omits DeviceAuth without error |
+| nonce | String | Random nonce for session binding | **O** | null omits DeviceAuth without error |
+| responseUri | String | The verifier's response URI | **O** | null omits DeviceAuth without error |
 
 ### Output Parameters
 | Type | Description | **M/O** | **Notes** |
@@ -843,6 +1074,100 @@ String vpToken = OID4VPHandler.createVPToken(
 );
 ```
 
+## 2.9. createVPTokenWithDcqlId (auto-resolve docType, deprecated)
+
+### Class Name
+`OID4VPHandler`
+
+### Function Name
+`createVPTokenWithDcqlId`
+
+### Function Description
+`Deprecated; will be removed in a future release. Same as createVPToken in 2.4 (auto-resolved docType), but returns the VP Token wrapped in a JSON string {"<dcqlId>":["<vpToken>"]}. dcqlId is inserted without JSON escaping, so it must not contain quotes or backslashes.`
+
+### Input Parameters
+| Parameter | Type | Description | **M/O** | **Notes** |
+|-----------|------|-------------|---------|-----------|
+| issuerSignedBase64 | String | Base64URL-encoded IssuerSigned CBOR | **M** | Must not be null or empty |
+| requestedClaims | Map&lt;String, Set&lt;String&gt;&gt; | Namespace to elementIdentifier filter | **O** | null includes all claims |
+| dcqlId | String | DCQL credential query identifier | **M** | Used as the JSON key |
+| holderPrivateKey | PrivateKey | The holder's EC private key for DeviceAuth signing | **O** | null skips DeviceAuth |
+| clientId | String | The verifier's client identifier | **O** | null omits DeviceAuth without error |
+| nonce | String | Random nonce for session binding | **O** | null omits DeviceAuth without error |
+| responseUri | String | The verifier's response URI | **O** | null omits DeviceAuth without error |
+
+### Output Parameters
+| Type | Description | **M/O** | **Notes** |
+|------|-------------|---------|-----------|
+| String | JSON string {"dcqlId":["vpToken"]} | **M** | - |
+
+### Function Declaration
+```java
+@Deprecated
+public static String createVPTokenWithDcqlId(String issuerSignedBase64, Map<String, Set<String>> requestedClaims, String dcqlId, PrivateKey holderPrivateKey, String clientId, String nonce, String responseUri) throws MdocException
+```
+
+### Function Usage
+```java
+String vpTokenJson = OID4VPHandler.createVPTokenWithDcqlId(
+    issuerSignedBase64,
+    requestedClaims,
+    "pid_credential",
+    holderPrivateKey,
+    "https://verifier.example.com",
+    "random-nonce-value",
+    "https://verifier.example.com/response"
+);
+```
+
+## 2.10. createVPTokenWithDcqlId (explicit docType, deprecated)
+
+### Class Name
+`OID4VPHandler`
+
+### Function Name
+`createVPTokenWithDcqlId`
+
+### Function Description
+`Deprecated; will be removed in a future release. Same as createVPToken in 2.8 (explicit docType), but returns the VP Token wrapped in a JSON string {"<dcqlId>":["<vpToken>"]}. dcqlId is inserted without JSON escaping.`
+
+### Input Parameters
+| Parameter | Type | Description | **M/O** | **Notes** |
+|-----------|------|-------------|---------|-----------|
+| issuerSignedBase64 | String | Base64URL-encoded IssuerSigned CBOR | **M** | Must not be null or empty |
+| docType | String | Document type identifier | **M** | e.g., MdocConstants.DocType.EUDI_PID_1 |
+| requestedClaims | Map&lt;String, Set&lt;String&gt;&gt; | Namespace to elementIdentifier filter | **O** | null includes all claims |
+| dcqlId | String | DCQL credential query identifier | **M** | Used as the JSON key |
+| holderPrivateKey | PrivateKey | The holder's EC private key for DeviceAuth signing | **O** | null skips DeviceAuth |
+| clientId | String | The verifier's client identifier | **O** | null omits DeviceAuth without error |
+| nonce | String | Random nonce for session binding | **O** | null omits DeviceAuth without error |
+| responseUri | String | The verifier's response URI | **O** | null omits DeviceAuth without error |
+
+### Output Parameters
+| Type | Description | **M/O** | **Notes** |
+|------|-------------|---------|-----------|
+| String | JSON string {"dcqlId":["vpToken"]} | **M** | - |
+
+### Function Declaration
+```java
+@Deprecated
+public static String createVPTokenWithDcqlId(String issuerSignedBase64, String docType, Map<String, Set<String>> requestedClaims, String dcqlId, PrivateKey holderPrivateKey, String clientId, String nonce, String responseUri) throws MdocException
+```
+
+### Function Usage
+```java
+String vpTokenJson = OID4VPHandler.createVPTokenWithDcqlId(
+    issuerSignedBase64,
+    MdocConstants.DocType.EUDI_PID_1,
+    requestedClaims,
+    "pid_credential",
+    holderPrivateKey,
+    "https://verifier.example.com",
+    "random-nonce-value",
+    "https://verifier.example.com/response"
+);
+```
+
 # 3. Verification API List
 
 ## 3.1. MDocVerifier Constructor ()
@@ -854,7 +1179,7 @@ String vpToken = OID4VPHandler.createVPToken(
 `MDocVerifier`
 
 ### Function Description
-`Creates an MDocVerifier instance without trusted root certificate chain validation. Signature verification is still performed using the public key extracted from the x5chain in the COSE_Sign1 header.`
+`Creates an MDocVerifier instance without trusted root certificate chain validation. Signature verification is still performed using the public key extracted from the x5chain in the COSE_Sign1 header. Because that key is not checked against a trust anchor, this proves integrity only; use 3.2 to authenticate the issuer. requireDeviceAuth and requireValidityInfo start as false.`
 
 ### Input Parameters
 | Parameter | Type | Description | **M/O** | **Notes** |
@@ -885,12 +1210,12 @@ MDocVerifier verifier = new MDocVerifier();
 `MDocVerifier`
 
 ### Function Description
-`Creates an MDocVerifier instance with trusted root certificates for full PKI certificate chain validation. The x5chain certificates are validated against the provided trusted root certificates using PKIX path building.`
+`Creates an MDocVerifier instance with trusted root certificates for full PKI certificate chain validation. The x5chain certificates are validated against the provided trusted root certificates using PKIX path building. Revocation is not checked.`
 
 ### Input Parameters
 | Parameter | Type | Description | **M/O** | **Notes** |
 |-----------|------|-------------|---------|-----------|
-| trustedRootCerts | List&lt;X509Certificate&gt; | Trusted root CA certificates for chain validation | **M** | null disables chain validation |
+| trustedRootCerts | List&lt;X509Certificate&gt; | Trusted root CA certificates for chain validation | **O** | null or an empty list disables chain validation |
 
 ### Output Parameters
 | Type | Description | **M/O** | **Notes** |
@@ -987,7 +1312,7 @@ MDocVerifier.MDocClaimsSet claimsSet = MDocVerifier.verifyWithX5c(vpToken, trust
 `verifyWithX5c`
 
 ### Function Description
-`Static convenience method for mDoc verification with DeviceAuth validation. Verifies both the IssuerAuth COSE_Sign1 signature and the DeviceAuth signature using the OID4VP SessionTranscript. No certificate chain validation is performed.`
+`Static convenience method for mDoc verification with DeviceAuth validation. Verifies both the IssuerAuth COSE_Sign1 signature and the DeviceAuth signature using the OID4VP SessionTranscript. No certificate chain validation is performed. requireDeviceAuth is false here, so a DeviceResponse without deviceSigned, deviceAuth or deviceSignature still passes; to reject it, use an instance with requireDeviceAuth(true) and verify (3.10).`
 
 ### Input Parameters
 | Parameter | Type | Description | **M/O** | **Notes** |
@@ -1028,7 +1353,7 @@ MDocVerifier.MDocClaimsSet claimsSet = MDocVerifier.verifyWithX5c(
 `verifyWithX5c`
 
 ### Function Description
-`Static convenience method for full mDoc verification with both trusted root certificate chain validation and DeviceAuth verification. This is the most comprehensive static verification method.`
+`Static convenience method for full mDoc verification with both trusted root certificate chain validation and DeviceAuth verification. This is the most comprehensive static verification method. As in 3.5, requireDeviceAuth is false, so a DeviceResponse without a deviceSignature still passes.`
 
 ### Input Parameters
 | Parameter | Type | Description | **M/O** | **Notes** |
@@ -1104,12 +1429,12 @@ MDocVerifier verifier = new MDocVerifier(trustedRoots)
 `requireValidityInfo`
 
 ### Function Description
-`Sets whether ValidityInfo verification is mandatory. Returns the MDocVerifier instance for fluent chaining.`
+`Stores whether ValidityInfo verification is mandatory and returns the MDocVerifier instance for fluent chaining. In this version no verification method reads the flag, so validFrom and validUntil of the MSO are not checked whatever the value is. Check validityInfo in the application if expiry matters.`
 
 ### Input Parameters
 | Parameter | Type | Description | **M/O** | **Notes** |
 |-----------|------|-------------|---------|-----------|
-| require | boolean | Whether to require ValidityInfo | **M** | Default is false |
+| require | boolean | Whether to require ValidityInfo | **M** | Default is false; currently has no effect |
 
 ### Output Parameters
 | Type | Description | **M/O** | **Notes** |
@@ -1137,7 +1462,7 @@ MDocVerifier verifier = new MDocVerifier(trustedRoots)
 `verify`
 
 ### Function Description
-`Verifies an mDoc DeviceResponse without DeviceAuth. Performs IssuerAuth COSE_Sign1 signature verification, IssuerSignedItem digest verification, and optionally certificate chain validation (if trustedRootCerts were provided). Returns an MDocClaimsSet containing the verified claims.`
+`Verifies an mDoc DeviceResponse without DeviceAuth. Performs IssuerAuth COSE_Sign1 signature verification, IssuerSignedItem digest verification, and optionally certificate chain validation (if trustedRootCerts were provided). Only the first document is verified, an x5chain is required, and validityInfo is not checked. If requireDeviceAuth(true) is set, this overload always fails because no DeviceAuth parameters are given. Returns an MDocClaimsSet containing the verified claims.`
 
 ### Input Parameters
 | Parameter | Type | Description | **M/O** | **Notes** |
@@ -1172,7 +1497,7 @@ Map<String, Object> allClaims = claimsSet.getClaims();
 `verify`
 
 ### Function Description
-`Verifies an mDoc DeviceResponse with full verification including DeviceAuth. Performs IssuerAuth COSE_Sign1 signature verification, IssuerSignedItem digest verification, certificate chain validation (if configured), and DeviceAuth signature verification using the OID4VP SessionTranscript. The deviceKey is extracted from the MSO to verify the DeviceAuth signature.`
+`Verifies an mDoc DeviceResponse with full verification including DeviceAuth. Performs IssuerAuth COSE_Sign1 signature verification, IssuerSignedItem digest verification, certificate chain validation (if configured), and DeviceAuth signature verification using the OID4VP SessionTranscript. The deviceKey is extracted from the MSO to verify the DeviceAuth signature. DeviceAuth is checked only when clientId, nonce and responseUri are all non-null. If the document has no deviceSigned, deviceAuth or deviceSignature, verification still succeeds unless requireDeviceAuth(true) is set.`
 
 ### Input Parameters
 | Parameter | Type | Description | **M/O** | **Notes** |
@@ -1264,7 +1589,7 @@ MDocVerifier.MDocClaimsSet claimsSet = verifier.verify(
 `verifyWithIssuerPublicKey`
 
 ### Function Description
-`Verifies a DID-native (kid-based) mso_mdoc against an issuer public key supplied by the caller. No x5chain is required. Performs IssuerAuth COSE_Sign1 signature verification and IssuerSignedItem digest verification. Certificate chain validation and DeviceAuth are not performed; verify holder binding separately with verifyDeviceAuthOnly. The caller resolves the issuer key, typically from the DID Document identified by extractIssuerKid.`
+`Verifies a DID-native (kid-based) mso_mdoc against an issuer public key supplied by the caller. No x5chain is required. Performs IssuerAuth COSE_Sign1 signature verification and IssuerSignedItem digest verification. Certificate chain validation and DeviceAuth are not performed; verify holder binding separately with verifyDeviceAuthOnly. The caller resolves the issuer key, typically from the DID Document identified by extractIssuerKid. Only P-256 issuer keys are supported, and validityInfo is not checked.`
 
 ### Input Parameters
 | Parameter | Type | Description | **M/O** | **Notes** |
@@ -1511,31 +1836,32 @@ CBORObject issuerAuth = MDocParser.extractIssuerAuth(vpToken);
 `extractX5Chain`
 
 ### Function Description
-`Extracts the x5chain (label 33) certificate bytes from a COSE_Sign1 structure. Checks the unprotected header first, then falls back to the protected header. Supports both single certificate (ByteString) and certificate chain (Array) formats.`
+`Extracts the x5chain (COSE label 33) certificate bytes from the IssuerAuth of the first document in a Base64URL or Base64 encoded DeviceResponse. Checks the unprotected header first, then falls back to the protected header. Supports both single certificate (ByteString) and certificate chain (Array) formats. Throws MdocException if the DeviceResponse has no documents, issuerSigned or issuerAuth.`
 
 ### Input Parameters
 | Parameter | Type | Description | **M/O** | **Notes** |
 |-----------|------|-------------|---------|-----------|
-| coseSign1 | CBORObject | COSE_Sign1 array structure | **M** | Must have at least 4 elements |
+| mdocBase64 | String | Base64URL or Base64 encoded DeviceResponse | **M** | Must contain issuerSigned.issuerAuth |
 
 ### Output Parameters
 | Type | Description | **M/O** | **Notes** |
 |------|-------------|---------|-----------|
-| List&lt;byte[]&gt; | List of DER-encoded X.509 certificate bytes, or null if not found | **O** | First element is the leaf certificate |
+| List&lt;byte[]&gt; | List of DER-encoded X.509 certificate bytes, or null if there is no x5chain | **O** | First element is the leaf certificate |
 
 ### Function Declaration
 ```java
-public static List<byte[]> extractX5Chain(CBORObject coseSign1)
+public static List<byte[]> extractX5Chain(String mdocBase64) throws MdocException
 ```
 
 ### Function Usage
 ```java
-CBORObject issuerAuth = MDocParser.extractIssuerAuth(vpToken);
-List<byte[]> x5chain = MDocParser.extractX5Chain(issuerAuth);
+List<byte[]> x5chain = MDocParser.extractX5Chain(vpToken);
 
-CertificateFactory cf = CertificateFactory.getInstance("X.509");
-X509Certificate leafCert = (X509Certificate) cf.generateCertificate(
-    new ByteArrayInputStream(x5chain.get(0)));
+if (x5chain != null && !x5chain.isEmpty()) {
+    CertificateFactory cf = CertificateFactory.getInstance("X.509");
+    X509Certificate leafCert = (X509Certificate) cf.generateCertificate(
+        new ByteArrayInputStream(x5chain.get(0)));
+}
 ```
 
 ## 4.6. extractMSO
@@ -1652,18 +1978,68 @@ if (javaValue instanceof String str) {
 
 ## 4.9. isDeviceResponse
 
-Checks whether decoded CBOR bytes represent a DeviceResponse wrapper.
+### Class Name
+`MDocParser`
 
+### Function Name
+`isDeviceResponse`
+
+### Function Description
+`Checks whether decoded bytes represent a CBOR DeviceResponse: a map, optionally wrapped in tag 24, with a non-empty "documents" array. It never throws and returns false on any parsing error.`
+
+### Input Parameters
+| Parameter | Type | Description | **M/O** | **Notes** |
+|-----------|------|-------------|---------|-----------|
+| decoded | byte[] | Raw CBOR bytes, e.g. from decodeBase64 | **M** | - |
+
+### Output Parameters
+| Type | Description | **M/O** | **Notes** |
+|------|-------------|---------|-----------|
+| boolean | true if the bytes are a DeviceResponse | **M** | false on any error |
+
+### Function Declaration
 ```java
 public static boolean isDeviceResponse(byte[] decoded)
 ```
 
+### Function Usage
+```java
+byte[] decoded = MDocParser.decodeBase64(vpToken);
+boolean isMdoc = decoded != null && MDocParser.isDeviceResponse(decoded);
+```
+
 ## 4.10. extractDeviceKeyBytes
 
-Extracts the encoded device public key from the MSO contained in an mDoc or DeviceResponse.
+### Class Name
+`MDocParser`
 
+### Function Name
+`extractDeviceKeyBytes`
+
+### Function Description
+`Extracts the holder deviceKey (COSE_Key) from the MSO of the first document in a DeviceResponse and returns it CBOR-encoded. The bytes are stable for a given key, so they can be hashed to build a holder identifier.`
+
+### Input Parameters
+| Parameter | Type | Description | **M/O** | **Notes** |
+|-----------|------|-------------|---------|-----------|
+| mdocBase64 | String | Base64URL or Base64 encoded DeviceResponse | **M** | Must contain issuerSigned.issuerAuth |
+
+### Output Parameters
+| Type | Description | **M/O** | **Notes** |
+|------|-------------|---------|-----------|
+| byte[] | CBOR-encoded COSE_Key, or null if the MSO has no deviceKeyInfo | **O** | Throws MdocException if parsing fails |
+
+### Function Declaration
 ```java
 public static byte[] extractDeviceKeyBytes(String mdocBase64) throws MdocException
+```
+
+### Function Usage
+```java
+byte[] deviceKey = MDocParser.extractDeviceKeyBytes(vpToken);
+if (deviceKey != null) {
+    byte[] thumbprint = MessageDigest.getInstance("SHA-256").digest(deviceKey);
+}
 ```
 
 ## 4.11. extractIssuerKid
@@ -1748,7 +2124,7 @@ CBORObject filteredNameSpaces = IssuerSignedItemFilter.filterNameSpaces(nameSpac
 `sign`
 
 ### Function Description
-`Functional interface for wallet or HSM-based COSE signing. Implementations receive the key identifier and the hash of the to-be-signed data, and return the raw signature bytes. Used by OID4VCIssuer when signing mDoc credentials via external signing services.`
+`Functional interface for wallet or HSM-based COSE signing. Implementations receive the key identifier and the hash of the to-be-signed data, and return the raw signature bytes. Used by OID4VCIssuer when signing mDoc credentials via external signing services (package org.omnione.did.mdoc.core.oid4vci). OID4VCIssuer passes the fragment of issuerKid (the part after '#') as keyId and the SHA-256 hash of the COSE Sig_structure as hash, then normalizes the result to raw R||S with the issuer certificate or DID public key (see 1.11). An MdocException thrown by the implementation propagates to the caller of issueCredential.`
 
 ### Input Parameters
 | Parameter | Type | Description | **M/O** | **Notes** |
@@ -1790,7 +2166,7 @@ OID4VCIssuer issuer = new OID4VCIssuer(walletSigner, issuerKid, "ES256");
 `IssuerSignedDocument`
 
 ### Function Description
-`Data model holding the tagged MSO bytes and the list of IssuerSignedItems. Used internally during mDoc credential issuance to pass the prepared MSO and IssuerSignedItems between processing stages.`
+`Data model holding the tagged MSO bytes and the list of IssuerSignedItems. Used internally during mDoc credential issuance to pass the prepared MSO and IssuerSignedItems between processing stages (package org.omnione.did.mdoc.datamodel). Lombok generates the getters and setters.`
 
 ### Input Parameters
 | Parameter | Type | Description | **M/O** | **Notes** |
@@ -1837,7 +2213,7 @@ List<CBORObject> items = doc.getIssuerSignedItems();
 `DeviceSignedDocument`
 
 ### Function Description
-`Data model representing a Document within a DeviceResponse, containing the docType, rebuilt issuerSigned CBOR, and deviceSigned CBOR. Provides methods to convert to a CBOR Document or a full DeviceResponse.`
+`Data model representing a Document within a DeviceResponse, containing the docType, rebuilt issuerSigned CBOR, and deviceSigned CBOR. Provides methods to convert to a CBOR Document or a full DeviceResponse (package org.omnione.did.mdoc.datamodel). toDocument() returns {docType, issuerSigned, deviceSigned}, and toDeviceResponse() returns {version: "1.0", documents: [document], status: 0}. Lombok generates the getters and setters.`
 
 ### Input Parameters
 | Parameter | Type | Description | **M/O** | **Notes** |
@@ -1884,7 +2260,7 @@ CBORObject deviceResponse = doc.toDeviceResponse();
 `MDocClaimsSet`
 
 ### Function Description
-`Immutable data model representing the verified claims from an mDoc credential. Provides namespace-based access methods to retrieve claims by namespace and elementIdentifier. All maps are unmodifiable after construction.`
+`Immutable data model representing the verified claims from an mDoc credential. Provides namespace-based access methods to retrieve claims by namespace and elementIdentifier. All maps are unmodifiable after construction. It is a nested static class of MDocVerifier, so outside code refers to it as MDocVerifier.MDocClaimsSet. Values are converted from CBOR as in 4.8: text to String, integers to Integer or Long, byte strings to byte[], arrays to List and maps to Map. Tags are removed, so full-date values such as birth_date are returned as String.`
 
 ### Input Parameters
 | Parameter | Type | Description | **M/O** | **Notes** |
@@ -1899,21 +2275,36 @@ CBORObject deviceResponse = doc.toDeviceResponse();
 
 ### Function Declaration
 ```java
-public static class MDocClaimsSet {
-    public MDocClaimsSet(String docType, Map<String, Map<String, Object>> nameSpaces)
+public class MDocVerifier {
+    public static class MDocClaimsSet {
+        public MDocClaimsSet(String docType, Map<String, Map<String, Object>> nameSpaces)
 
-    public String getDocType()
-    public Map<String, Object> getClaims()
-    public Map<String, Object> getNameSpaceClaims(String nameSpace)
-    public Set<String> getNameSpaces()
-    public Set<String> getElementIdentifiers(String nameSpace)
-    public Object getClaim(String nameSpace, String elementIdentifier)
-    public String getStringClaim(String nameSpace, String elementIdentifier)
-    public Long getLongClaim(String nameSpace, String elementIdentifier)
-    public Boolean getBooleanClaim(String nameSpace, String elementIdentifier)
-    public boolean hasClaim(String nameSpace, String elementIdentifier)
+        public String getDocType()
+        public Map<String, Object> getClaims()
+        public Map<String, Object> getNameSpaceClaims(String nameSpace)
+        public Set<String> getNameSpaces()
+        public Set<String> getElementIdentifiers(String nameSpace)
+        public Object getClaim(String nameSpace, String elementIdentifier)
+        public String getStringClaim(String nameSpace, String elementIdentifier)
+        public Long getLongClaim(String nameSpace, String elementIdentifier)
+        public Boolean getBooleanClaim(String nameSpace, String elementIdentifier)
+        public boolean hasClaim(String nameSpace, String elementIdentifier)
+    }
 }
 ```
+
+| Method | Description |
+|--------|-------------|
+| `getDocType()` | docType of the verified document, or null if absent |
+| `getClaims()` | Claims of all namespaces merged into one unmodifiable map; for a duplicate elementIdentifier the later namespace wins |
+| `getNameSpaceClaims(String nameSpace)` | Unmodifiable claims of one namespace; empty map if the namespace is absent |
+| `getNameSpaces()` | Names of the namespaces in the document |
+| `getElementIdentifiers(String nameSpace)` | elementIdentifiers of one namespace; empty set if the namespace is absent |
+| `getClaim(String nameSpace, String elementIdentifier)` | Claim value, or null if absent |
+| `getStringClaim(String nameSpace, String elementIdentifier)` | `toString()` of the claim value, or null if absent |
+| `getLongClaim(String nameSpace, String elementIdentifier)` | Numeric claim value as Long; null if absent or not a number |
+| `getBooleanClaim(String nameSpace, String elementIdentifier)` | Boolean claim value; null if absent or not a Boolean |
+| `hasClaim(String nameSpace, String elementIdentifier)` | true if the element exists in the namespace |
 
 ### Function Usage
 ```java
@@ -1944,3 +2335,25 @@ Boolean isOver18 = claimsSet.getBooleanClaim("eu.europa.ec.eudi.pid.1", "age_ove
 // Check if a claim exists
 boolean hasBirthDate = claimsSet.hasClaim("eu.europa.ec.eudi.pid.1", "birth_date");
 ```
+
+# 8. Auxiliary Utilities
+
+These are auxiliary classes that support the SDK implementation. If a main API does the same job, using the main API is recommended.
+
+## 8.1. KeyUtil
+
+| Method | Description |
+|--------|-------------|
+| `public static PrivateKey getPrivateKeyObject(byte[] key)` | Creates an EC PrivateKey from PKCS8 DER bytes. Throws RuntimeException on invalid input |
+| `public static PublicKey getPublicKeyObject(byte[] publicKeyBytes)` | Creates an EC PublicKey from X.509 SubjectPublicKeyInfo DER bytes. Throws RuntimeException on invalid input |
+| `public static byte[] unCompressPublicKey(byte[] compressedPublicKey)` | Decodes a P-256 (secp256r1) point, compressed or uncompressed, and returns its X.509 SubjectPublicKeyInfo DER encoding. Throws RuntimeException (IllegalArgumentException for an invalid point) |
+| `public static String calculateX5tS256(String base64Cert)` | Returns the Base64URL (no padding) SHA-256 thumbprint of a Base64 DER certificate. Throws IllegalArgumentException on invalid Base64 |
+
+## 8.2. CoseSignatureUtils
+
+| Method | Description |
+|--------|-------------|
+| `public static String mapCoseAlgToJca(int coseAlg)` | Maps a COSE algorithm to a JCA signature name: -7 to SHA256withECDSA, -35 to SHA384withECDSA, -36 to SHA512withECDSA. Any other value also returns SHA256withECDSA |
+| `public static int getComponentLength(int coseAlg)` | Byte length of R and S: 32 for -7, 48 for -35, 66 for -36, and 32 for any other value |
+| `public static byte[] convertRawToDer(byte[] rawSignature)` | Converts raw R‖S (split in half) to a DER ECDSA signature. It writes single-byte DER lengths, so it is correct for P-256 and P-384 but not for P-521 |
+| `public static byte[] convertDerToRaw(byte[] derSignature, int coseAlg)` | Converts a DER ECDSA signature to raw R‖S using the component length of `coseAlg`. It assumes a short-form DER length, so P-521 signatures are not handled |
